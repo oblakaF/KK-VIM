@@ -76,8 +76,8 @@ def build(window, parent: Path, lang="ru") -> dict:
                    f"{lv['rho_hat']:.4g}" if lv["rho_hat"] is not None else "—",
                    f"{lv['error_estimate']:.3g}" if lv["error_estimate"] is not None else "—") for lv in doc["levels"]], size=6.0)
     report.heading("5. Нагрузка — прогиб и итерации")
-    _figure(window, report, window.ld_figure.tools.spec(lang), "Прогиб в центре и max|w| по уровням нагрузки; непринятый уровень — ДИАГНОСТИКА.",
-            folder, "load_deflection")
+    caption = "Прогиб в центре и max|w| по уровням нагрузки" + ("; непринятый уровень — ДИАГНОСТИКА." if diagnostic else "; все уровни приняты.")
+    _figure(window, report, window.ld_figure.tools.spec(lang), caption, folder, "load_deflection")
     _figure(window, report, window.outer_figure.tools.spec(lang), "Внешний цикл МППУ: lg δₙ, оценка ошибки по сжатию (модельная, не строгая), "
             "проектированная невязка с J(w).", folder, "outer_history")
     _figure(window, report, window.inner_figure.tools.spec(lang), "Внутренний КК-МВИ выбранного уровня: lg проектированной невязки.",

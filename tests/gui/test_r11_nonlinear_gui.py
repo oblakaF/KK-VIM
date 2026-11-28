@@ -59,6 +59,8 @@ def complete(tmp_path_factory, qapp):
         time.sleep(0.02)
     yield w, tmp
     w.close()
+    w.deleteLater()  # deleted while QApplication lives: a Qt object destroyed at interpreter exit can crash the process (0xC0000409)
+    qapp.processEvents()
 
 
 def test_gui_run_is_the_command_line_run(complete, tmp_path):
@@ -121,6 +123,7 @@ def test_reference_of_the_same_discrete_problem(complete, qtbot):
 def test_report_and_reopening(complete, qtbot, tmp_path):
     w, tmp = complete
     gui = GuiApplication(Session(settings=None), protocol_dir=str(tmp_path / "protocols"))
+    qtbot.addWidget(gui.main_window)
     win = gui.open_saved(str(w.last_folder))  # «Открыть сохранённый расчёт…» recognises an R11 package
     assert isinstance(win, NonlinearAnalysisWindow)
     qtbot.addWidget(win)
@@ -197,6 +200,7 @@ def test_linear_saved_folder_still_opens_the_linear_window(qtbot, tmp_path):
               "--out", str(out)])
     assert not npk.is_package(out)
     gui = GuiApplication(Session(settings=None))
+    qtbot.addWidget(gui.main_window)
     win = gui.open_saved(str(out))
     qtbot.addWidget(win)
     assert isinstance(win, AnalysisWindow)
@@ -207,6 +211,7 @@ def test_start_page_opens_the_separate_window(qtbot):
     gui = GuiApplication(Session(settings=None))
     qtbot.addWidget(gui.main_window)
     gui.main_window.start_view.nonlinear_button.click()
+    qtbot.addWidget(gui.nonlinear_window)
     assert isinstance(gui.nonlinear_window, NonlinearRunWindow) and gui.nonlinear_window.isVisible()
     assert gui.main_window.nav.buttons.keys() == {"start", "setup", "run"}  # the linear navigation is unchanged
     gui.nonlinear_window.close()
