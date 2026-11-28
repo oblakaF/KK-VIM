@@ -26,6 +26,7 @@ Units are SI: lengths in m, E and q in Pa, D in N·m, w in m.
 ``python -m kkvim run-cccc-n23`` (D-063, ``kkvim.cli_cccc_n23``) is the limited research mode of CCCC, N = 2-3, half-step s = 1 and, under D-065, s = 2.
 ``python -m kkvim run-cccc-n46`` (D-067, ``kkvim.cli_cccc_n46``) is the limited research mode of CCCC, N = 4-6, half-step s = 1 and, under D-068,
 s = 2 (n_x, n_y <= 32, after RN-5 and RT-7).
+``python -m kkvim run-fsdt`` and ``run-tsdt`` (D-072, ``kkvim.cli_shear``) are the R8 (Uflyand–Mindlin) and R9 (Reddy) research modes.
 """
 
 import argparse
@@ -179,6 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--moments", action="store_true",
                              help="R6: после сохранения вычислить моменты и напряжения поля (moments_*.csv, moments.json; "
                                   "RESEARCH / NOT_QUALIFIED; исходные файлы не меняются)")
+    from kkvim import cli_shear  # R8/R9 (D-072); registered after --moments: Kirchhoff moments of R6 do not apply to them
+    cli_shear.add_parser(commands)
     return parser
 
 
@@ -516,6 +519,9 @@ def _run(args, argv) -> int:
     if args.command == "run-cccc-n46":
         from kkvim import cli_cccc_n46
         return cli_cccc_n46.main(args, argv)
+    if args.command in ("run-fsdt", "run-tsdt"):
+        from kkvim import cli_shear
+        return cli_shear.main(args, argv)
     try:
         check_output_folder(args.out, args.overwrite)
     except OutputExistsError as exc:
