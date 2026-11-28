@@ -117,4 +117,3 @@ def converged_cc(theory, p_pair=(30, 40), **kw):
     r1, r2 = solve_cc(theory, p=p_pair[0], **kw), solve_cc(theory, p=p_pair[1], **kw)
     return {"w": r2["w"], "w_bar": r2["w_bar"], "p": list(p_pair), "w_bar_low_p": r1["w_bar"],
             "p_difference": abs(r2["w"] - r1["w"]) / abs(r2["w"]), "meta": r2["meta"]}
-
