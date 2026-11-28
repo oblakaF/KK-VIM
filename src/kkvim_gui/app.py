@@ -78,6 +78,9 @@ class GuiApplication:
         self.main_window.analysisRequested.connect(self.open_analysis)
         self.main_window.seriesRequested.connect(self.open_series)
         self.main_window.savedRunRequested.connect(self.open_saved)
+        self.main_window.shearRequested.connect(self.open_shear)  # R8/R9 (D-072): the separate window of the plate theories
+        self.shear_window = None
+        self.shear_workspace = None if protocol_dir is None else Path(protocol_dir) / "r8_r9"
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -107,6 +110,10 @@ class GuiApplication:
             folder = QFileDialog.getExistingDirectory(self.main_window, "Папка сохранённого расчёта")
             if not folder:
                 return None
+        from kkvim_gui.backend import shear_package
+
+        if shear_package.is_package(folder):  # R8/R9 (D-072): their own analysis window, never the linear one
+            return self.open_shear_package(folder)
         try:
             outcome = saved_run.load(folder)
         except (saved_run.SavedRunError, OSError, KeyError, ValueError) as exc:
@@ -114,6 +121,54 @@ class GuiApplication:
             return None
         record = saved_run.saved_record(outcome, folder)
         return self._show(AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
+
+    def open_shear(self):
+        """«Теории пластин (R8/R9)…»: the input-and-run window of Kirchhoff / Uflyand–Mindlin / Reddy (D-072)."""
+        from kkvim_gui.main_window.shear_view import ShearRunWindow
+
+        if self.shear_window is None:
+            self.shear_window = ShearRunWindow(self.session, self.shear_workspace)
+            self.shear_window.packageReady.connect(self.open_shear_package)
+            self.shear_window.kirchhoffReady.connect(self.open_saved)
+            self.shear_window.comparisonReady.connect(self.open_shear_comparison)
+            self.shear_window.settingsRequested.connect(lambda: self.open_settings(self.shear_window))
+            self.shear_window.helpRequested.connect(self.help.open_search)
+            self.help.install(self.shear_window)
+        self.shear_window.show()
+        self.shear_window.raise_()
+        self.shear_window.activateWindow()
+        return self.shear_window
+
+    def open_shear_package(self, folder):
+        """The analysis window of a saved R8/R9 package (values read from its files, nothing recomputed)."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.analysis.shear_window import open_package
+        from kkvim_gui.backend import shear_package
+
+        try:
+            window = open_package(self.session, folder, self.shear_workspace)
+        except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Расчёт R8/R9 не открыт", f"Папка не открыта как пакет R8/R9: {exc}")
+            return None
+        return self._show(window)
+
+    def open_shear_comparison(self, kirchhoff_folder, fsdt_folder, tsdt_folder):
+        """The comparison window of Kirchhoff, Uflyand–Mindlin and Reddy for one case (three saved packages)."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.analysis.shear_compare import ComparisonWindow
+        from kkvim_gui.backend import shear_package
+
+        try:
+            window = ComparisonWindow(self.session, kirchhoff_folder, fsdt_folder, tsdt_folder)
+        except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Сравнение не открыто", str(exc))
+            return None
+        self.analysis_windows.append(window)
+        window.destroyed.connect(lambda *_: self._forget(window))
+        window.show()
+        return window
 
     def open_series(self, series_id):
         """The «Нагрузка — прогиб» window of a finished load series."""
@@ -214,6 +269,8 @@ class SmokeTest:
 
     def start(self):
         main = self.gui.main_window
+        if self.case is not None and self.case.get("mode") == "shear":
+            return self._start_shear()
         self._shot(main, "screen_start.png")
         main.set_state("setup")
         if self.case is not None:
@@ -559,12 +616,133 @@ class SmokeTest:
         return {**benchmarks.as_record(tab.comparison), "tab_enabled": window.tabs.isTabEnabled(window.tabs.indexOf(tab)),
                 "state_text": tab.state_label.text(), "table_shown": shown, "provenance_tooltips": tips}
 
+    # --- R8/R9 (D-072): the plate theories through their own windows ------------------------------------------------------------
+
+    def _start_shear(self):
+        main = self.gui.main_window
+        self._shot(main, "screen_start.png")
+        main.start_view.shear_button.click()  # the user's «Теории пластин: Миндлин, Редди (R8/R9)…»
+        QApplication.processEvents()
+        w = self.gui.shear_window
+        w.workspace = self.folder / "shear_runs"
+        self.gui.shear_workspace = self.folder / "shear_work"
+        w.set_inputs(self.case.get("inputs", {}))
+        QApplication.processEvents()
+        tag = self.case.get("tag", "shear")
+        self._shot(w, f"screen_{tag}_input.png")
+        self.report.update(installation=installation_record(), mode="shear", shear_inputs=w.inputs(), theory=w.theory.currentData())
+        job = w.start_comparison() if self.case.get("comparison") else w.start()
+        if job is None:
+            return self._finish(1, "the R8/R9 run did not start: " + w.state.text())
+        self.shear_jobs = [job]
+        self.report.update(stage="running", shear_argv=job.argv[1:])
+        self.timer.timeout.disconnect()
+        self.timer.timeout.connect(self._poll_shear)
+        self.timer.start()
+        return job
+
+    def _poll_shear(self):
+        w = self.gui.shear_window
+        cancel_after = self.case.get("cancel_after_events")
+        if w.job is not None:
+            if w.job not in self.shear_jobs:
+                self.shear_jobs.append(w.job)
+            if cancel_after is not None and len(w.job.events) >= cancel_after:
+                self._shot(w, f"screen_{self.case.get('tag', 'shear')}_running.png")
+                w.cancel()
+            elif time.monotonic() - self.t0 > self.TIMEOUT:
+                self._finish(2, "timeout")
+            return
+        self.timer.stop()
+        try:
+            self._after_shear()
+        except Exception:  # noqa: BLE001 - reported in smoke.json and by the exit code
+            self._finish(1, traceback.format_exc())
+
+    def _after_shear(self):
+        import hashlib
+
+        w, case = self.gui.shear_window, self.case
+        tag = case.get("tag", "shear")
+        expect = case.get("expect", {})
+        rec = w.record
+        out = {"state": rec["state"], "exit_code": rec["exit_code"], "events": len(rec["events"]), "wall_s": round(rec["wall_s"], 2),
+               "state_text": w.state.text(), "stderr_tail": rec["stderr"][-400:]}
+        QApplication.processEvents()
+        self._shot(w, f"screen_{tag}_finished.png")
+        checks = {"state": rec["state"] == expect.get("state", "saved")}
+        if rec["state"] != "cancelled":  # the code of a terminated process is not a result of the command
+            checks["exit_code"] = rec["exit_code"] == expect.get("exit_code", 1)
+        if rec["state"] == "cancelled":
+            runs = self.folder / "shear_runs"
+            checks["no_package_after_stop"] = not any(runs.glob("*/result.json"))
+            checks["no_partial_folder"] = not any(runs.glob(".*kkvim-partial*"))
+        elif case.get("comparison"):
+            comp = [x for x in self.gui.analysis_windows if type(x).__name__ == "ComparisonWindow"]
+            checks["comparison_window"] = len(comp) == 1
+            if comp:
+                out["comparison"] = [list(r) for r in comp[0].rows]
+                QApplication.processEvents()
+                self._shot(comp[0], f"screen_{tag}_comparison.png")
+        else:
+            folder = Path(rec["folder"])
+
+            def digests():
+                return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.iterdir()) if p.is_file()}
+
+            before = digests()
+            win = self.gui.open_shear_package(str(folder))
+            doc = win.pkg.doc
+            out.update(status=doc["status"], s=doc["s"], warnings=doc.get("warnings"), result=doc.get("result"),
+                       second_grid=doc.get("second_grid"), tabs=[win.tabs.tabText(i) for i in range(win.tabs.count())], package=str(folder))
+            checks["status"] = doc["status"] == expect.get("status", "MAX_HALFSTEPS")
+            checks["has_result"] = win.pkg.has_result == expect.get("has_result", True)
+            for i in range(win.tabs.count()):
+                win.tabs.setCurrentIndex(i)
+                QApplication.processEvents()
+                self._shot(win, f"screen_{tag}_tab{i}.png")
+            if case.get("reference") and win.pkg.has_result:
+                win.tabs.setCurrentIndex([win.tabs.tabText(i) for i in range(win.tabs.count())].index("Эталоны"))
+                win.reference_button.click()
+                self._wait_for(lambda: win.reference_job is None)
+                ref = win.reference
+                out["reference"] = None if ref is None else {"separation": ref["separation"], "continuum": ref["continuum"]["w_bar_centre"],
+                                                             "full2d": ref["full2d"]["w_bar_centre"], "three_d": ref["three_d"]["w_bar_centre"]}
+                checks["reference"] = ref is not None and ref["full2d"]["residual"] < 1e-8
+                QApplication.processEvents()
+                self._shot(win, f"screen_{tag}_reference.png")
+            if win.pkg.has_result:
+                win.tabs.setCurrentIndex(1)
+            report = win.build_report(self.folder / "report", case.get("report_lang", "ru"))
+            files = sorted(p.relative_to(report["folder"]).as_posix() for p in report["folder"].rglob("*") if p.is_file())
+            out["report"] = {"folder": str(report["folder"]), "files": files, "pdf_bytes": report["pdf"].stat().st_size}
+            checks["report"] = "report.pdf" in files and "manifest.json" in files and "tables/result.json" in files
+            saved = win.save_package(self.folder / "saved")
+            again = self.gui.open_saved(str(saved))
+            checks["reopened"] = type(again).__name__ == "ShearAnalysisWindow" and again.pkg.doc == doc
+            checks["source_unchanged"] = digests() == before
+            out["saved"] = str(saved)
+        checks["no_processes_left"] = not self.processes_left() and all(j._process.poll() is not None for j in self.shear_jobs)
+        out["checks"] = checks
+        self.report["shear"] = out
+        ok = all(checks.values())
+        self._finish(0 if ok else 1, "ok" if ok else f"R8/R9 checks failed: {[k for k, v in checks.items() if not v]}")
+
+    def _wait_for(self, condition, seconds=600.0):
+        t0 = time.monotonic()
+        while not condition() and time.monotonic() - t0 < seconds:
+            QApplication.processEvents()
+            time.sleep(0.05)
+        return condition()
+
     def _finish(self, code, text):
         self.report.update(exit_code=code, result=text, seconds=round(time.monotonic() - self.t0, 2))
         (self.folder / "smoke.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2),
                                                 encoding="utf-8")
         for window in list(self.gui.analysis_windows):
             window.close()
+        if self.gui.shear_window is not None:  # R8/R9: closing stops a running calculation (no process left)
+            self.gui.shear_window.close()
         self.gui.main_window.runs.shutdown()
         self.app.exit(code)
 

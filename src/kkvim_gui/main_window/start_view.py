@@ -39,6 +39,7 @@ class StartView(QWidget):
     newRequested = Signal()
     openRequested = Signal()
     savedRequested = Signal()  # «Открыть сохранённый расчёт…» (R6 workflow)
+    shearRequested = Signal()  # «Теории пластин (R8/R9)…»: the separate window of D-072
 
     def __init__(self, demo=False, parent=None):
         super().__init__(parent)
@@ -68,6 +69,12 @@ class StartView(QWidget):
                                      "значения читаются из файлов, ничего не пересчитывается; моменты — постобработка R6")
         self.saved_button.clicked.connect(self.savedRequested)
         actions.body.addWidget(self.saved_button)
+        self.shear_button = QPushButton("Теории пластин: Миндлин, Редди (R8/R9)…")
+        self.shear_button.setMinimumHeight(36)
+        self.shear_button.setToolTip("Отдельное окно выбора теории пластин (D-072): Кирхгоф–Лав (существующий решатель), "
+                                     "Уфлянд–Миндлин (R8, FSDT) и Редди (R9, TSDT) — RESEARCH_ONLY / NOT_QUALIFIED; сравнение трёх теорий")
+        self.shear_button.clicked.connect(self.shearRequested)
+        actions.body.addWidget(self.shear_button)
         self.ready = StatusLabel("neutral" if demo else "success", "Демонстрационный режим" if demo else READY)
         actions.body.addWidget(self.ready)
         self.ready_text = label(DEMO_TEXT if demo else READY_TEXT, "secondary", wrap=True)
