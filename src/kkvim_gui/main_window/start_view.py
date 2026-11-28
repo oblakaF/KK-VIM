@@ -38,7 +38,8 @@ STEPS = (
 class StartView(QWidget):
     newRequested = Signal()
     openRequested = Signal()
-    savedRequested = Signal()  # «Открыть сохранённый расчёт…» (R6 workflow)
+    savedRequested = Signal()  # «Открыть сохранённый расчёт…» (R6 workflow; an R11 package opens its own window)
+    nonlinearRequested = Signal()  # «Физическая нелинейность (R11)…»: the separate window of D-071
 
     def __init__(self, demo=False, parent=None):
         super().__init__(parent)
@@ -68,6 +69,12 @@ class StartView(QWidget):
                                      "значения читаются из файлов, ничего не пересчитывается; моменты — постобработка R6")
         self.saved_button.clicked.connect(self.savedRequested)
         actions.body.addWidget(self.saved_button)
+        self.nonlinear_button = QPushButton("Физическая нелинейность (R11)…")
+        self.nonlinear_button.setMinimumHeight(36)
+        self.nonlinear_button.setToolTip("Отдельное окно исследовательского режима R11 (D-071): CCCC, N = 1, модель ILY-INC-EXP, МППУ → КК-МВИ, "
+                                         "монотонное нагружение; RESEARCH / NOT_QUALIFIED. Линейный расчёт не меняется")
+        self.nonlinear_button.clicked.connect(self.nonlinearRequested)
+        actions.body.addWidget(self.nonlinear_button)
         self.ready = StatusLabel("neutral" if demo else "success", "Демонстрационный режим" if demo else READY)
         actions.body.addWidget(self.ready)
         self.ready_text = label(DEMO_TEXT if demo else READY_TEXT, "secondary", wrap=True)
