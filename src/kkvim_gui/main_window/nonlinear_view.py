@@ -286,14 +286,23 @@ class NonlinearRunWindow(QMainWindow):
         self.run_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         state = record["state"]
+        doc = None
         if state == nj.SAVED:
+            try:
+                doc = npk.load(record["folder"]).doc
+            except npk.PackageError as exc:  # an invalid or incomplete package is reported, never opened for analysis
+                text = f"Пакет результатов не прочитан (код {record['exit_code']}): {exc}. Папка: {record['folder']}"
+        if doc is not None:
             self.last_folder = Path(record["folder"])
-            doc = npk.load(self.last_folder).doc
             self.analysis_button.setEnabled(True)
             text = (f"Расчёт завершён: {doc['status']}; принято уровней {doc['levels_accepted']} из {doc['levels_requested']} "
                     f"(код {record['exit_code']}). {doc['application_status']}. Пакет: {self.last_folder}")
             if doc.get("reason"):
                 text += f". {doc['reason']}"
+            if record.get("stop_requested"):
+                text += ". «Стоп» нажат после завершения расчёта: пакет сохранён"
+        elif state == nj.SAVED:
+            pass
         elif state == nj.CANCELLED:
             text = "Расчёт остановлен пользователем; результаты не сохранены."
         elif state == nj.REFUSED:

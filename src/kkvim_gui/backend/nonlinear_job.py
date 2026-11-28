@@ -6,7 +6,8 @@ command line, so a GUI calculation and a CLI calculation are one computation and
 progress of the run. Nothing is computed in the GUI process: the results are read from the saved package (``nonlinear_package``).
 
 «Стоп» terminates the process (the solver has no cooperative cancellation point); the hidden partial folder of the command
-(``.<name>.kkvim-partial-*``) is removed, and no result folder exists after a stop. The record of a finished job:
+(``.<name>.kkvim-partial-*``) is removed, and no result folder exists after a stop during the calculation; a stop after the end of
+the command keeps its actual completion state (R11-N1, see ``terminate``). The record of a finished job:
 ``state`` "saved" (the folder holds a package; ``exit_code`` 0 all levels STOP_CRITERIA_MET, 6 a protective stop, 3 a non-finite
 value at a level), "refused" (the command refused the input: no folder), "failed" (the process ended without a package),
 "cancelled"; ``stderr`` and ``stdout`` texts; ``events`` — every progress event.
@@ -139,8 +140,13 @@ class NonlinearJob:
         return self.record
 
     def terminate(self, timeout=5.0) -> bool:
-        """Stop the calculation; True if the process is gone. The partial folder of the command is removed."""
-        if self._process.poll() is None:
+        """Stop the calculation; True if the process is gone. The partial folder of the command is removed.
+
+        A stop that comes after the end of the command is not a cancellation (R11-N1): when the process had already ended by
+        itself, or the command had already renamed its complete package to ``--out`` (the rename is its last step), the record is
+        the actual completion state from the normal path ``poll`` — "saved", "refused" or "failed" — with ``stop_requested``."""
+        running = self._process.poll() is None
+        if running:
             self._process.terminate()
             try:
                 self._process.wait(timeout)
@@ -150,6 +156,8 @@ class NonlinearJob:
         for partial in self.out.parent.glob(f".{self.out.name}.kkvim-partial-*"):
             shutil.rmtree(partial, ignore_errors=True)
         gone = self._process.poll() is not None
+        if self.record is None and (not running or (self.out / "result.json").is_file()) and self.poll() is not None:
+            self.record["stop_requested"] = True
         if self.record is None:
             with self._lock:
                 self.record = {"state": CANCELLED, "exit_code": self._process.poll(), "folder": None, "stdout": "\n".join(self._lines),
