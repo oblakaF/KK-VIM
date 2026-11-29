@@ -299,6 +299,8 @@ class NonlinearRunWindow(QMainWindow):
                     f"(код {record['exit_code']}). {doc['application_status']}. Пакет: {self.last_folder}")
             if doc.get("reason"):
                 text += f". {doc['reason']}"
+            if npk.user_supplied(doc):
+                text += f". {npk.policy_note(doc)}"
             if record.get("stop_requested"):
                 text += ". «Стоп» нажат после завершения расчёта: пакет сохранён"
         elif state == nj.SAVED:

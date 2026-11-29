@@ -13,6 +13,7 @@ import shutil
 import time
 from pathlib import Path
 
+from kkvim_gui.backend import export
 from kkvim_gui.backend import nonlinear_package as npk
 from kkvim_gui.figures import publication as pub
 from kkvim_gui.figures.report_pdf import PdfReport
@@ -37,12 +38,13 @@ def _figure(window, report, spec, caption, folder, name):
 def build(window, parent: Path, lang="ru") -> dict:
     pkg = window.pkg
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    folder = Path(parent) / f"R11_report_{pkg.folder.name}_{stamp}"
-    (folder / "figures").mkdir(parents=True)
+    folder = export.allocate_folder(parent, f"R11_report_{pkg.folder.name}_{stamp}")
+    (folder / "figures").mkdir()
     (folder / "tables").mkdir()
     doc = pkg.doc
     diagnostic = any(not lv["accepted"] for lv in doc["levels"])
     marks = ["RESEARCH / NOT_QUALIFIED", "R11, D-071"] + (["ДИАГНОСТИКА: есть непринятый уровень"] if diagnostic else [])
+    marks.append(npk.policy_note(doc))
     report = PdfReport(folder / "report.pdf", "Отчёт R11: физически нелинейная пластина CCCC, N = 1", npk.identity(pkg), marks,
                        meta={"kind": "kkvim-r11-report", "package": str(pkg.folder)})
     report.heading("1. Модель и научный статус")

@@ -27,6 +27,21 @@ def figure_marks(view, lang):
 SOLVER = "КК-ВИМ R11: МППУ → N = 1"
 
 
+def user_supplied(doc) -> list:
+    """Names of the numerical-policy values typed by the user (status USER_SUPPLIED): user stopping criteria, not approved ones."""
+    return [k for k, v in (doc.get("numerical_policy") or {}).items() if isinstance(v, dict) and str(v.get("status", "")).startswith("USER_SUPPLIED")]
+
+
+def policy_note(doc, lang="ru"):
+    """The meaning of STOP_CRITERIA_MET for this package: proposed (PROPOSED_6_2) and/or user (USER_SUPPLIED) criteria, never approved."""
+    users = user_supplied(doc)
+    if lang == "ru":
+        return ("критерии остановки: предложенные PROPOSED_6_2" + (f" и заданные пользователем USER_SUPPLIED ({', '.join(users)})" if users else "")
+                + "; не утверждены, не квалификация")
+    return ("stopping criteria: proposed PROPOSED_6_2" + (f" and user-supplied USER_SUPPLIED ({', '.join(users)})" if users else "")
+            + "; not approved, not a qualification")
+
+
 class PackageError(ValueError):
     pass
 
