@@ -669,4 +669,3 @@ class NonlinearAnalysisWindow(QMainWindow):
 
 def open_package(session, folder, workspace=None):
     return NonlinearAnalysisWindow(session, npk.load(folder), workspace)
-
