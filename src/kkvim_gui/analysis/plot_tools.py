@@ -86,7 +86,7 @@ class Curve:
     name: str
     legend: object  # lang -> legend text ("" for none)
     rows: object = None
-    pub: pub.CurveStyle = field(default_factory=pub.CurveStyle)
+    pub: "pub.CurveStyle" = field(default_factory=pub.CurveStyle)
     listed: bool = True
 
 
