@@ -150,6 +150,14 @@ q = const. КК-МВИ для трёх полей w, ψx, ψy со своими 
 (2D той же схемы, Навье или Ритц, 3D, Кирхгоф). В GUI — кнопка «Теории пластин: Миндлин, Редди (R8/R9)…» на стартовой странице.
 Подробно — [docs/R8_R9_SHEAR_IMPLEMENTATION.md](docs/R8_R9_SHEAR_IMPLEMENTATION.md). Статус: `RESEARCH_ONLY / NOT_QUALIFIED`.
 
+## Физически нелинейная пластина CCCC, N = 1 (только исследование, R11)
+
+```
+uv run python -m kkvim run-nonlinear-cccc-n1 --a 1 --b 1 --t 0.02 --sigma-s 4.2e7 --e-s 2e-4 --q 16800 33600 67200 --nx 24 --ny 24 --out scratch/r11
+```
+
+Модель ILY-INC-EXP (деформационная теория Ильюшина, μ = ½, c_J = 4/3, закон σᵢ = σ_s(1 − exp(−eᵢ/e_s))), МППУ → КК-МВИ N = 1, монотонное нагружение (D-071). Результат — RESEARCH / NOT_QUALIFIED; числа остановки — предложенные рецензией (PROPOSED) или заданные пользователем. Папка `--out` должна быть новой. В GUI — кнопка «Физическая нелинейность (R11)…» на главной странице. Подробно: `docs/R11_NONLINEAR_IMPLEMENTATION.md`.
+
 ## Графический интерфейс на Windows
 
 Двойной щелчок по `KK-VIM-GUI.cmd`: при первом запуске и после изменения исходников программа собирается в `dist\kkvim-gui\` (нужен `uv`), затем открывается `kkvim-gui.exe`. Подробно — [docs/gui/WINDOWS_LAUNCH.md](docs/gui/WINDOWS_LAUNCH.md).

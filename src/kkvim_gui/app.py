@@ -81,6 +81,9 @@ class GuiApplication:
         self.main_window.shearRequested.connect(self.open_shear)  # R8/R9 (D-072): the separate window of the plate theories
         self.shear_window = None
         self.shear_workspace = None if protocol_dir is None else Path(protocol_dir) / "r8_r9"
+        self.main_window.nonlinearRequested.connect(self.open_nonlinear)
+        self.nonlinear_window = None
+        self.nonlinear_workspace = None if protocol_dir is None else Path(protocol_dir) / "r11"
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -114,6 +117,10 @@ class GuiApplication:
 
         if shear_package.is_package(folder):  # R8/R9 (D-072): their own analysis window, never the linear one
             return self.open_shear_package(folder)
+        from kkvim_gui.backend import nonlinear_package
+
+        if nonlinear_package.is_package(folder):  # R11 (D-071): its own analysis window, never the linear one
+            return self.open_nonlinear_package(folder)
         try:
             outcome = saved_run.load(folder)
         except (saved_run.SavedRunError, OSError, KeyError, ValueError) as exc:
@@ -169,6 +176,35 @@ class GuiApplication:
         window.destroyed.connect(lambda *_: self._forget(window))
         window.show()
         return window
+
+    def open_nonlinear(self):
+        """«Физическая нелинейность (R11)…»: the one input-and-run window of the nonlinear mode (D-071)."""
+        from kkvim_gui.main_window.nonlinear_view import NonlinearRunWindow
+
+        if self.nonlinear_window is None:
+            self.nonlinear_window = NonlinearRunWindow(self.session, self.nonlinear_workspace)
+            self.nonlinear_window.packageReady.connect(self.open_nonlinear_package)
+            self.nonlinear_window.settingsRequested.connect(lambda: self.open_settings(self.nonlinear_window))
+            self.nonlinear_window.helpRequested.connect(self.help.open_search)
+            self.help.install(self.nonlinear_window)
+        self.nonlinear_window.show()
+        self.nonlinear_window.raise_()
+        self.nonlinear_window.activateWindow()
+        return self.nonlinear_window
+
+    def open_nonlinear_package(self, folder):
+        """The analysis window of a saved R11 package (values read from its files, nothing recomputed)."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.analysis.nonlinear_window import open_package
+        from kkvim_gui.backend import nonlinear_package
+
+        try:
+            window = open_package(self.session, folder, self.nonlinear_workspace)
+        except (nonlinear_package.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Расчёт R11 не открыт", f"Папка не открыта как пакет R11: {exc}")
+            return None
+        return self._show(window)
 
     def open_series(self, series_id):
         """The «Нагрузка — прогиб» window of a finished load series."""
@@ -271,6 +307,8 @@ class SmokeTest:
         main = self.gui.main_window
         if self.case is not None and self.case.get("mode") == "shear":
             return self._start_shear()
+        if self.case is not None and self.case.get("mode") == "nonlinear":
+            return self._start_nonlinear()
         self._shot(main, "screen_start.png")
         main.set_state("setup")
         if self.case is not None:
@@ -621,7 +659,7 @@ class SmokeTest:
     def _start_shear(self):
         main = self.gui.main_window
         self._shot(main, "screen_start.png")
-        main.start_view.shear_button.click()  # the user's «Теории пластин: Миндлин, Редди (R8/R9)…»
+        main.start_view.shear_button.click()  # the user's «Модель расчёта» → «Уфлянд–Миндлин (R8), Редди (R9)…»
         QApplication.processEvents()
         w = self.gui.shear_window
         w.workspace = self.folder / "shear_runs"
@@ -735,6 +773,109 @@ class SmokeTest:
             time.sleep(0.05)
         return condition()
 
+    # --- R11 (D-071): the nonlinear workflow through its own windows --------------------------------------------------------------
+
+    def _start_nonlinear(self):
+        main = self.gui.main_window
+        self._shot(main, "screen_start.png")
+        main.start_view.nonlinear_button.click()  # the user's «Физическая нелинейность (R11)…»
+        QApplication.processEvents()
+        w = self.gui.nonlinear_window
+        w.workspace = self.folder / "r11_runs"
+        self.gui.nonlinear_workspace = self.folder / "r11_work"  # the reference files of the analysis windows
+        w.set_inputs(self.case.get("inputs", {}))
+        QApplication.processEvents()
+        self._shot(w, "screen_r11_input.png")
+        self.report.update(installation=installation_record(), mode="nonlinear", r11_inputs=w.inputs())
+        job = w.start()
+        if job is None:
+            return self._finish(1, "the R11 run did not start: " + w.state.text())
+        self.r11_jobs = [job]
+        self.report.update(stage="running", r11_argv=job.argv[1:])
+        self.timer.timeout.disconnect()
+        self.timer.timeout.connect(self._poll_nonlinear)
+        self.timer.start()
+        return job
+
+    def _poll_nonlinear(self):
+        w = self.gui.nonlinear_window
+        cancel_after = self.case.get("cancel_after_events")
+        if w.job is not None:
+            if cancel_after is not None and len(w.job.events) >= cancel_after:
+                self._shot(w, "screen_r11_running.png")
+                w.cancel()  # the confirmed «Стоп»
+            elif time.monotonic() - self.t0 > self.TIMEOUT:
+                self._finish(2, "timeout")
+            return
+        self.timer.stop()
+        try:
+            self._after_nonlinear()
+        except Exception:  # noqa: BLE001 - reported in smoke.json and by the exit code
+            self._finish(1, traceback.format_exc())
+
+    def _after_nonlinear(self):
+        import hashlib
+
+        w, case = self.gui.nonlinear_window, self.case
+        expect = case.get("expect", {})
+        rec = w.record
+        out = {"state": rec["state"], "exit_code": rec["exit_code"], "events": len(rec["events"]), "wall_s": round(rec["wall_s"], 2),
+               "state_text": w.state.text(), "stderr_tail": rec["stderr"][-400:]}
+        QApplication.processEvents()
+        self._shot(w, "screen_r11_finished.png")
+        checks = {"state": rec["state"] == expect.get("state", "saved"), "exit_code": rec["exit_code"] == expect.get("exit_code", 0)}
+        if rec["state"] == "cancelled":
+            runs = self.folder / "r11_runs"
+            checks["no_package_after_stop"] = not any(runs.glob("r11_*/result.json"))
+            checks["no_partial_folder"] = not any(runs.glob(".*kkvim-partial*"))
+        else:
+            folder = Path(rec["folder"])
+
+            def digests():
+                return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.iterdir()) if p.is_file()}
+
+            before = digests()
+            win = self.gui.open_nonlinear_package(str(folder))
+            doc = win.pkg.doc
+            out.update(status=doc["status"], levels=[lv["status"] for lv in doc["levels"]], accepted=doc["levels_accepted"],
+                       w_centre=[lv["w_centre"] for lv in doc["levels"]], q=[lv["q"] for lv in doc["levels"]],
+                       tabs=[win.tabs.tabText(i) for i in range(win.tabs.count())], package=str(folder))
+            checks["status"] = doc["status"] == expect.get("status", "COMPLETED_ALL_LEVELS")
+            if "levels" in expect:
+                checks["levels"] = out["levels"] == expect["levels"]
+            for i in range(win.tabs.count()):
+                win.tabs.setCurrentIndex(i)
+                QApplication.processEvents()
+                self._shot(win, f"screen_r11_tab{i}.png")
+            if case.get("reference"):
+                win.tabs.setCurrentIndex(1)
+                win.reference_button.click()
+                self._wait_for(lambda: win.reference_job is None)
+                ref = win.reference
+                out["reference_info"] = win.reference_info.text()
+                out["reference"] = None if ref is None else [{k: r[k] for k in ("level", "q", "w_centre_n1", "w_centre_full2d",
+                                                                                 "centre_relative_difference", "full2d_converged")}
+                                                             for r in ref["levels"]]
+                checks["reference"] = ref is not None and all(r["full2d_converged"] for r in ref["levels"]) and                     {r["level"] for r in ref["levels"]} == {lv["level"] for lv in doc["levels"] if lv["accepted"]}
+                QApplication.processEvents()
+                self._shot(win, "screen_r11_reference.png")
+            win.tabs.setCurrentIndex(3 if win.field_levels else 0)
+            report = win.build_report(self.folder / "report", case.get("report_lang", "ru"))
+            files = sorted(p.relative_to(report["folder"]).as_posix() for p in report["folder"].rglob("*") if p.is_file())
+            out["report"] = {"folder": str(report["folder"]), "files": files, "pdf_bytes": report["pdf"].stat().st_size}
+            checks["report"] = "report.pdf" in files and "manifest.json" in files and "tables/load_deflection.csv" in files
+            saved = win.save_package(self.folder / "saved")
+            again = self.gui.open_saved(str(saved))
+            checks["reopened"] = type(again).__name__ == "NonlinearAnalysisWindow" and again.pkg.doc == doc
+            checks["source_unchanged"] = digests() == before
+            out["saved"] = str(saved)
+        checks["no_processes_left"] = not self.processes_left() and all(j._process.poll() is not None for j in self.r11_jobs)
+        out["checks"] = checks
+        self.report["r11"] = out
+        ok = all(checks.values())
+        self._finish(0 if ok else 1, "ok" if ok else f"R11 checks failed: {[k for k, v in checks.items() if not v]}")
+
+
     def _finish(self, code, text):
         self.report.update(exit_code=code, result=text, seconds=round(time.monotonic() - self.t0, 2))
         (self.folder / "smoke.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2),
@@ -743,6 +884,8 @@ class SmokeTest:
             window.close()
         if self.gui.shear_window is not None:  # R8/R9: closing stops a running calculation (no process left)
             self.gui.shear_window.close()
+        if self.gui.nonlinear_window is not None:  # R11: closing stops a running calculation (no process left)
+            self.gui.nonlinear_window.close()
         self.gui.main_window.runs.shutdown()
         self.app.exit(code)
 
