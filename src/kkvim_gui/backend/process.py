@@ -22,12 +22,22 @@ import dataclasses
 import multiprocessing
 import time
 import traceback
+from multiprocessing.reduction import ForkingPickler
 
 _CONTEXT = multiprocessing.get_context("spawn")  # the same on Windows and Linux; no inherited Qt state
+# Pickle protocol of the message: 5 on every supported Python. Connection.send uses the default protocol, 4 on Python 3.13 and 5
+# on 3.14; NumPy keeps the read-only flag of the arrays of RunOutcome (frozen_copy) only with protocol 5, so on 3.13 the received
+# result was writeable. ``recv`` reads any protocol.
+PICKLE_PROTOCOL = 5
 
 OK = "ok"
 INPUT = "input"
 CRASH = "crash"
+
+
+def encode(message) -> bytes:
+    """The message as sent by the computing process (``Connection.recv`` reads it); read-only arrays stay read-only."""
+    return bytes(ForkingPickler.dumps(message, protocol=PICKLE_PROTOCOL))
 
 
 def compute(request, connection):
@@ -46,7 +56,7 @@ def compute(request, connection):
     except BaseException:  # noqa: BLE001 - everything is reported to the GUI as a crash of the computation
         message = (CRASH, traceback.format_exc())
     try:
-        connection.send(message)
+        connection.send_bytes(encode(message))
     finally:
         connection.close()
 
