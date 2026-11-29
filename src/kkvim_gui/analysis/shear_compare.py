@@ -27,6 +27,9 @@ class ComparisonWindow(QMainWindow):
         self.session = session
         self.setWindowTitle(TITLE)
         self.kirchhoff = spk.kirchhoff_field(kirchhoff_folder)
+        if self.kirchhoff["role"] == "diagnostic":  # the rule of benchmarks.compare: a diagnostic field is never compared
+            raise spk.PackageError(f"поле Кирхгофа диагностическое ({self.kirchhoff['file']}, статус {self.kirchhoff['status']}): "
+                                   "расчёт не завершён так, как запрошено; сравнение теорий не выполняется")
         self.packages = {"fsdt": spk.load(fsdt_folder), "tsdt": spk.load(tsdt_folder)}
         for p in self.packages.values():
             if not p.has_result:
@@ -38,7 +41,7 @@ class ComparisonWindow(QMainWindow):
         self.rows = [("Кирхгоф–Лав (существующий решатель)", k["status"], float(k["w"][ic, jc]), float(k["w"][ic, jc]) * D / (q * a ** 4), 1.0)]
         for th, p in self.packages.items():
             w = p.doc["result"]["w_centre"]
-            self.rows.append((spk.NAMES[th][0], p.doc["status"], w, p.doc["result"]["w_bar_centre"], w / float(k["w"][ic, jc])))
+            self.rows.append((spk.NAMES[th][0], spk.status_note(p.doc) or p.doc["status"], w, p.doc["result"]["w_bar_centre"], w / float(k["w"][ic, jc])))
         central = QWidget()
         central.setObjectName("Page")
         col = QVBoxLayout()

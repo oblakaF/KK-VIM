@@ -327,6 +327,8 @@ class ShearRunWindow(QMainWindow):
                         + ("" if doc.get("result") else "Числового результата нет (защитная остановка). ") + f"Пакет: {self.last_folder}")
                 if doc.get("warnings"):
                     text += f". Предупреждения: {', '.join(doc['warnings'])}"
+                if spk.status_note(doc):
+                    text += f". {spk.status_note(doc)}"
             except spk.PackageError as exc:
                 text = f"Пакет не прочитан (код {record['exit_code']}): {exc}"
         elif state == sj.CANCELLED:

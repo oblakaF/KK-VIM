@@ -31,7 +31,8 @@ from kkvim_gui.widgets.common import FigureLanguageSwitch, Note, fit_to_screen, 
 TITLE = "КК-ВИМ — теории со сдвигом (R8/R9), анализ"
 BANNER = ("R8/R9, исследовательская реализация (D-072): RESEARCH_ONLY / NOT_QUALIFIED. КК-МВИ для трёх полей (w, ψx, ψy) — расширение "
           "проекта (OD-C1, Q-R89-1 открыт). MAX_HALFSTEPS означает, что сделано s_max полушагов без утверждённого критерия остановки "
-          "(ε_E, ε_w — NOT_SET); это не сходимость и не квалификация.")
+          "(ε_E, ε_w — NOT_SET); это не сходимость и не квалификация. CONVERGED возможен только с критериями, заданными "
+          "пользователем (USER_SUPPLIED): это не утверждённые критерии и не квалификация.")
 MM = 1e3
 
 
@@ -483,7 +484,9 @@ class ShearAnalysisWindow(QMainWindow):
         self.tabs.addTab(page(toolbar(self.reference_button), scrolled(padded(col))), "Эталоны")
 
     def start_reference(self):
-        if self.reference_job is not None:
+        # A package without a numerical result (protective stop) is diagnostic: no reference process is started and nothing is
+        # compared, also when the method is called directly (its reference tab is not built).
+        if self.reference_job is not None or not self.pkg.has_result:
             return
         out = self.workspace / f"reference_shear_{self.pkg.folder.name}.json"
         try:

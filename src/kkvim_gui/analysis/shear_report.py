@@ -12,6 +12,7 @@ import shutil
 import time
 from pathlib import Path
 
+from kkvim_gui.backend import export
 from kkvim_gui.backend import shear_package as spk
 from kkvim_gui.figures import publication as pub
 from kkvim_gui.figures.report_pdf import PdfReport
@@ -35,14 +36,16 @@ def _figure(report, spec, caption, folder, name):
 def build(window, parent: Path, lang="ru") -> dict:
     pkg = window.pkg
     doc = pkg.doc
-    folder = Path(parent) / f"{spk.SHORT[doc['theory']]}_report_{pkg.folder.name}_{time.strftime('%Y%m%d_%H%M%S')}"
-    (folder / "figures").mkdir(parents=True)
+    folder = export.allocate_folder(parent, f"{spk.SHORT[doc['theory']]}_report_{pkg.folder.name}_{time.strftime('%Y%m%d_%H%M%S')}")
+    (folder / "figures").mkdir()
     (folder / "tables").mkdir()
     marks = ["RESEARCH_ONLY / NOT_QUALIFIED", f"{spk.SHORT[doc['theory']]}, D-072"]
     if not pkg.has_result:
         marks.append(f"ДИАГНОСТИКА: {doc['status']}, нет числового результата")
     elif doc["status"] == "MAX_HALFSTEPS":
         marks.append("MAX_HALFSTEPS: критерии остановки не заданы")
+    if spk.status_note(doc):
+        marks.append(spk.status_note(doc))
     report = PdfReport(folder / "report.pdf", f"Отчёт {doc['theory_name']}: пластина {doc['input']['bc']}, N = {doc['input']['N']}",
                        spk.identity(pkg), marks, meta={"kind": "kkvim-shear-report", "package": str(pkg.folder)})
     report.heading("1. Модель и научный статус")

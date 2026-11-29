@@ -20,6 +20,23 @@ NAMES = {"fsdt": ("R8 Уфлянд–Миндлин (FSDT)", "R8 Uflyand–Mindl
 SHORT = {"fsdt": "R8", "tsdt": "R9"}
 MARK = "RESEARCH_ONLY / NOT_QUALIFIED (D-072)"
 MAX_HALFSTEPS_MARK = {"ru": "MAX_HALFSTEPS: критерии остановки не заданы", "en": "MAX_HALFSTEPS: stopping criteria not set"}
+# The statuses are not changed (kkvim.shear.run.RESULT_STATUSES); their meaning is shown with them: MAX_HALFSTEPS is a fixed budget of
+# s_max half-steps, not convergence; CONVERGED is reached only with stopping criteria typed by the user (USER_SUPPLIED; OD-C10 values
+# are not approved), not an approved scientific qualification.
+STATUS_NOTES = {
+    "MAX_HALFSTEPS": {"ru": "MAX_HALFSTEPS — фиксированный бюджет s_max полушагов, не сходимость",
+                      "en": "MAX_HALFSTEPS — fixed budget of s_max half-steps, not convergence"},
+    "CONVERGED": {"ru": "CONVERGED — критерии остановки пользователя (USER_SUPPLIED), не утверждены; не квалификация",
+                  "en": "CONVERGED — user-supplied stopping criteria (USER_SUPPLIED), not approved; not a qualification"},
+}
+
+
+def status_note(doc, lang="ru"):
+    """The meaning of the result status of a package (None for a status without a note)."""
+    note = STATUS_NOTES.get(doc.get("status"))
+    return None if note is None or doc.get("result") is None else note.get(lang, note["en"])
+
+
 DISCRETIZATION_MARK = {"ru": "оценка ошибки дискретизации (n, 2n)", "en": "discretization error estimate (n, 2n)"}
 
 
@@ -34,6 +51,8 @@ def figure_marks(view, lang):
         marks.append({"ru": f"ДИАГНОСТИКА: {doc['status']}, нет числового результата"}.get(lang, f"DIAGNOSTIC: {doc['status']}, no result"))
     if doc["status"] == "MAX_HALFSTEPS":
         marks.append(MAX_HALFSTEPS_MARK.get(lang, MAX_HALFSTEPS_MARK["en"]))
+    if doc["status"] == "CONVERGED" and doc.get("result") is not None:
+        marks.append(status_note(doc, lang))
     if "DISCRETIZATION_ERROR_ESTIMATE" in doc.get("warnings", []):
         marks.append(DISCRETIZATION_MARK.get(lang, DISCRETIZATION_MARK["en"]))
     if "OUT_OF_THEORY_RANGE" in doc.get("warnings", []):
@@ -202,8 +221,8 @@ def identity(pkg: Package) -> str:
 
 
 def kirchhoff_field(folder):
-    """(x, y, w, status) of an existing Kirchhoff package (``run`` SSSS or ``run-cccc-n1``): field.csv / field_research.csv /
-    field_diagnostic.csv as written by those commands."""
+    """(x, y, w, status, role) of an existing Kirchhoff package (``run`` SSSS or ``run-cccc-n1``): field.csv / field_research.csv /
+    field_diagnostic.csv as written by those commands; ``role`` "accepted", "research" or "diagnostic" by the file name."""
     folder = Path(folder)
     doc = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     name = next((n for n in ("field.csv", "field_research.csv", "field_diagnostic.csv") if (folder / n).is_file()), None)
@@ -217,4 +236,5 @@ def kirchhoff_field(folder):
     grid[data[:, 0].astype(int), data[:, 1].astype(int)] = data[:, col["w"]]
     x = np.unique(data[:, col["x"]])
     y = np.unique(data[:, col["y"]])
-    return {"x": x, "y": y, "w": grid, "status": doc.get("status"), "file": name, "schema": doc.get("schema")}
+    role = {"field.csv": "accepted", "field_research.csv": "research", "field_diagnostic.csv": "diagnostic"}[name]
+    return {"x": x, "y": y, "w": grid, "status": doc.get("status"), "file": name, "schema": doc.get("schema"), "role": role}
