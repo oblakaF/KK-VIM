@@ -6,6 +6,8 @@
   redraws texts; it never triggers a computation and never converts units or data.
 """
 
+import gc
+
 from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtWidgets import QApplication
 
@@ -64,10 +66,25 @@ class Session(QObject):
         self.themeChanged.emit(name)
 
     def apply_theme(self):
+        """Palette and style sheet of the whole application.
+
+        Qt re-polishes a snapshot of all widgets and calls Python event handlers meanwhile. Python's cyclic garbage
+        collector, started from such a handler, could destroy an unreachable Python-owned widget that is still in the
+        snapshot: an access violation (0xC0000005). Unreachable widgets are therefore destroyed first, and none during
+        the re-polish.
+        """
         app = QApplication.instance()
-        if app is not None:
+        if app is None:
+            return
+        gc.collect()
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
             app.setPalette(build_palette(self.tokens))
             app.setStyleSheet(build_stylesheet(self.tokens))
+        finally:
+            if enabled:
+                gc.enable()
 
     # Figure language
     @property
