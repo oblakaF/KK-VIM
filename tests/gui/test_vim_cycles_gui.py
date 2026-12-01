@@ -1,6 +1,6 @@
-"""VIM-1, VIM-2, VIM-3 in the windows (GUI-VIM-CYCLES-123-01).
+"""Cycles 1, 2, 3 of one run in the windows (GUI-VIM-CYCLES-123-01; labelled «Цикл k» since GUI-VIM-N16-COMPARISON-01).
 
-- the «Циклы VIM-1–3» tab of a real SSSS N = 1 run: the graph and the table use the same records (s = 2, 4, 6 of the
+- the «Циклы 1–3» tab of a real SSSS N = 1 run: the graph and the table use the same records (s = 2, 4, 6 of the
   run's history), the Navier line is the run's reference, every state and the reference can be hidden;
 - a reference that arrives after the window opened rebuilds the tab; closing the window deletes its Qt objects;
 - the load series: VIM-1 … VIM-3 curves from every point's own run, selectable with the other curves;
@@ -100,7 +100,7 @@ def test_cycles_tab_of_a_real_run_draws_the_table_records(main, qtbot):
     assert pts == {c.k: (c.k, c.w_m * MM) for c in t.cycles} and ref == run.navier["w_m"] * MM
     assert tab.figure.points[2].getData()[1][0] == t.cycles[1].w_m * MM
     rows = [[tab.model.index(r, c).data(256) for c in range(tab.model.columnCount())] for r in range(tab.model.rowCount())]
-    assert [r[0] for r in rows] == ["s = 1 (k = 0)", "VIM-1", "VIM-2", "VIM-3"]
+    assert [r[0] for r in rows] == ["s = 1 (k = 0)", "Цикл 1", "Цикл 2", "Цикл 3"]
     for r, c in zip(rows, (t.partial, *t.cycles), strict=True):
         assert (r[1], r[2], r[5], r[8]) == (c.k, c.s, c.w_m, c.delta_w_m * MM) and r[10] is c.on_graph
     tab.toggles[2].setChecked(False)
@@ -227,7 +227,7 @@ def test_a_ssss_n1_choice_sets_the_cycles_tab_and_toggling_is_display_only(main,
     assert not tab.toggles[2].isChecked() and tab.toggles[1].isChecked() and tab.toggles["ref"].isChecked()
     pts, ref = tab.figure.drawn()
     assert sorted(pts) == [1, 3] and ref == run.navier["w_m"] * MM  # stored values, VIM-2 hidden only
-    assert "Рассчитано и сохранено в истории этого расчёта: VIM-1 (s = 2), VIM-2 (s = 4), VIM-3 (s = 6)" in \
+    assert "Рассчитано и сохранено в истории этого расчёта: Цикл 1 (s = 2), Цикл 2 (s = 4), Цикл 3 (s = 6)" in \
         tab.availability.text() and "Навье: рассчитан" in tab.availability.text()
     tab.toggles[2].setChecked(True)
     assert tab.figure.drawn()[0][2] == (2, t.cycles[1].w_m * MM)

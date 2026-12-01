@@ -315,8 +315,8 @@ def test_cccc_n2_cycles_offer_only_what_was_computed(main, qtbot):
     menu = t.lines_button.menu()
     menu.aboutToShow.emit()
     enabled = {a.text(): a.isEnabled() for a in menu.actions() if a.isCheckable()}
-    assert enabled["VIM-1"] and not enabled["VIM-2"] and not enabled["VIM-3"]
-    assert [s.label for s in t.spec("en").series if s.label][0].startswith("KK-VIM VIM-1")
+    assert enabled["Цикл 1"] and not enabled["Цикл 2"] and not enabled["Цикл 3"]
+    assert [s.label for s in t.spec("en").series if s.label][0].startswith("KK-VIM Cycle 1")
     components = {c.id: c for c in rd.components(w)}
     assert components["vim_cycles"].available
     reasons = [c.reason for c in w.cycles.table.cycles if not c.on_graph]

@@ -163,7 +163,7 @@ def test_a_defective_file_changes_nothing(main, tmp_path):
     type_plate(main, q="9")
     before, path_before = main.setup_model.state, main.project_path
     main.answers = ["discard"]
-    for name, (text, _) in sorted(DEFECTS.items())[:6] + [("schema_2", DEFECTS["schema_2"]),
+    for name, (text, _) in sorted(DEFECTS.items())[:6] + [("schema_3", DEFECTS["schema_3"]),
                                                          ("research", DEFECTS["research_r4_for_n1"])]:
         bad = tmp_path / f"{name}.kkv"
         bad.write_text(text, encoding="utf-8")
