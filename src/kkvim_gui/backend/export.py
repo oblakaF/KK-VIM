@@ -234,6 +234,23 @@ def new_folder(folder) -> Path:
     return folder
 
 
+def allocate_folder(parent, base: str) -> Path:
+    """Create and return a new empty folder ``parent/base``, or ``base_2``, ``base_3``, ... when the name is taken.
+
+    Each candidate is created with ``mkdir`` without ``exist_ok`` (atomic), so two reports of one calculation in the same second
+    get two folders, and an existing report or calculation folder is never reused or overwritten (R89-REP-1)."""
+    parent = Path(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    for index in range(1, 10_000):
+        folder = parent / (base if index == 1 else f"{base}_{index}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+    raise FileExistsError(f"нет свободного имени папки: {parent / base}")
+
+
 def write_result(outcome: RunOutcome, folder, run_meta=None, log=(), include_field=True) -> dict:
     """manifest.json, history.csv and (if requested and available) the field file of its role in a new ``folder``."""
     folder = new_folder(folder)

@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
     analysisRequested = Signal()
     seriesRequested = Signal(int)
     savedRunRequested = Signal()
+    nonlinearRequested = Signal()  # R11 (D-071): the separate nonlinear window
     settingsRequested = Signal()
     helpRequested = Signal()
 
@@ -133,6 +134,7 @@ class MainWindow(QMainWindow):
         self.start_view.newRequested.connect(self.new_project)
         self.start_view.openRequested.connect(self.open_project)
         self.start_view.savedRequested.connect(self.savedRunRequested)
+        self.start_view.nonlinearRequested.connect(self.nonlinearRequested)
         self.setup_view.runRequested.connect(self._start_run)
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
