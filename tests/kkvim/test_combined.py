@@ -188,11 +188,25 @@ def test_CN7_relaxation_gives_descent_not_guaranteed_and_no_energy_error(monkeyp
 
 
 def test_unloading_detected_on_SS_M1():
-    """SS-M1, beta = 2, 10 x 10: from q_bar = 10 to 20 e_i decreases at points of the nonlinear range -> UNLOADING_DETECTED, not
-    accepted, the loading stops (deformation theory requires simple loading)."""
-    r = run("SS-M1", [10.0, 20.0])
-    assert [lv.status for lv in r.levels] == [sv.CONVERGED, sv.UNLOADING_DETECTED]
-    assert not r.levels[1].accepted and r.status == ld.STOPPED
+    """SS-M1, beta = 2: from q_bar = 10 to 20 e_i decreases at points of the nonlinear range -> UNLOADING_DETECTED, not accepted, the
+    loading stops (deformation theory requires simple loading).
+
+    Fixture: the reviewed monotonic loading q_bar = 1, 2, 5, 10, 20 with warm starts on 12 x 12 (Builder calculation SS-M1_beta2_12,
+    R10_R12_IMPLEMENTATION.md 2.3). The former fixture, a cold start 0 -> 10 on 10 x 10, ended its first level with
+    INNER_NOT_CONVERGED on GitHub runners (CI 46642005245, 46644456216) and CONVERGED locally: kept as an unresolved observation
+    (R10_R12_IMPLEMENTATION.md 2.4); that start is not part of the reviewed contract."""
+    r = run("SS-M1", [1.0, 2.0, 5.0, 10.0, 20.0], n=12)
+    record = ([(lv.q_bar, lv.status, lv.role, lv.accepted, lv.detail) for lv in r.levels]
+              + [(a.from_q, a.target_q, a.warm, a.status, a.n, a.s, a.detail) for a in r.attempts])
+    assert [lv.status for lv in r.levels] == [sv.CONVERGED] * 4 + [sv.UNLOADING_DETECTED], record
+    assert all(lv.accepted for lv in r.levels[:4]) and not r.levels[4].accepted and r.status == ld.STOPPED, record
+    assert "e_i decreased" in r.levels[4].detail, record
+    # the detector itself on the accepted q_bar = 10 state: no decrease against itself; a halved w is a decrease above tau_unl
+    disc, fac, policy = r.disc, r.levels[3].fac, Policy()
+    assert ld.unloading(disc, fac, fac, policy) == (0.0, 0)
+    X, Y = fac["w"]
+    rel, count = ld.unloading(disc, fac, dict(fac, w=(0.5 * X, Y)), policy)
+    assert count > 0 and rel > policy.tau_unl
 
 
 def test_near_limit_warning_and_strain_limit():
