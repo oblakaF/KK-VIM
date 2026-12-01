@@ -28,6 +28,7 @@ Units are SI: lengths in m, E and q in Pa, D in N·m, w in m.
 s = 2 (n_x, n_y <= 32, after RN-5 and RT-7).
 ``python -m kkvim run-fsdt`` and ``run-tsdt`` (D-072, ``kkvim.cli_shear``) are the R8 (Uflyand–Mindlin) and R9 (Reddy) research modes.
 ``python -m kkvim run-nonlinear-cccc-n1`` (D-071, ``kkvim.cli_nonlinear``) is the R11 research mode: physically nonlinear CCCC, N = 1.
+``python -m kkvim run-vk-n1`` (D-073, ``kkvim.cli_geometric``) is the R10 research mode: von Karman plate (w, F), SS-M1 / CC-M2, N = 1.
 """
 
 import argparse
@@ -185,6 +186,8 @@ def build_parser() -> argparse.ArgumentParser:
     cli_shear.add_parser(commands)
     from kkvim import cli_nonlinear  # R11 (D-071); registered after --moments: linear R6 moments do not apply to it
     cli_nonlinear.add_parser(commands)
+    from kkvim import cli_geometric  # R10 (D-073); registered after --moments: linear R6 moments do not apply to it
+    cli_geometric.add_parser(commands)
     return parser
 
 
@@ -528,6 +531,9 @@ def _run(args, argv) -> int:
     if args.command == "run-nonlinear-cccc-n1":
         from kkvim import cli_nonlinear
         return cli_nonlinear.main(args, argv)
+    if args.command == "run-vk-n1":
+        from kkvim import cli_geometric
+        return cli_geometric.main(args, argv)
     try:
         check_output_folder(args.out, args.overwrite)
     except OutputExistsError as exc:
