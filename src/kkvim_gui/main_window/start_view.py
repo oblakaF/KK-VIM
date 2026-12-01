@@ -24,7 +24,7 @@ from kkvim_gui.widgets.common import Card, StatusLabel, label
 READY = "Готово к расчёту"
 READY_TEXT = ("Прямоугольная пластина Кирхгофа–Лява под равномерной нагрузкой: шарнирное опирание (SSSS) или жёсткая "
               "заделка (CCCC), N = 1–6 членов. Статус выбранного варианта расчёта показывается при настройке и в результатах.")
-MODELS_TEXT = ("Миндлин, Редди и физическая нелинейность — исследовательские расчёты; их научный статус показывается в окне модели "
+MODELS_TEXT = ("Миндлин, Редди, физическая, геометрическая и совместная нелинейность — исследовательские расчёты; их научный статус показывается в окне модели "
                "и в результатах. Сохранённый расчёт любой модели открывается кнопкой «Открыть сохранённый расчёт…».")
 DEMO_TEXT = "Демонстрационный режим: решатель не вызывается, все данные помечены TEST DATA."
 STEPS = (
@@ -43,9 +43,10 @@ class StartView(QWidget):
     savedRequested = Signal()  # «Открыть сохранённый расчёт…» (R6 workflow; an R8/R9 or R11 package opens its own window)
     shearRequested = Signal()  # «Модель расчёта» → R8/R9: the separate window of D-072
     nonlinearRequested = Signal()  # «Модель расчёта» → R11: the separate window of D-071
+    vkRequested = Signal(str)  # «Модель расчёта» → R10 / R12: the separate windows of D-073 / D-074
 
     def _models(self):
-        """«Модель расчёта»: one choice of the four calculation directions; each opens its own input-and-run window."""
+        """«Модель расчёта»: one choice of the six calculation models (Kirchhoff; Mindlin and Reddy in one window; R11; R10; R12); each opens its own input-and-run window."""
         card = Card("Модель расчёта")
         self.kirchhoff_button = QPushButton("Кирхгоф–Лав (линейная)…")
         self.kirchhoff_button.setMinimumHeight(36)
@@ -66,6 +67,18 @@ class StartView(QWidget):
                                          "монотонное нагружение; RESEARCH / NOT_QUALIFIED. Линейный расчёт не меняется")
         self.nonlinear_button.clicked.connect(self.nonlinearRequested)
         card.body.addWidget(self.nonlinear_button)
+        self.geometric_button = QPushButton("Геометрическая нелинейность (R10, фон Карман)…")
+        self.geometric_button.setMinimumHeight(36)
+        self.geometric_button.setToolTip("Отдельное окно исследовательского режима R10 (D-073): пластина Кирхгофа–Лява с деформациями фон Кармана, "
+                                         "смешанная форма (w, F), SS-M1 / CC-M2, N = 1, НК → КК-МВИ; RESEARCH / NOT_QUALIFIED")
+        self.geometric_button.clicked.connect(lambda: self.vkRequested.emit("R10"))
+        card.body.addWidget(self.geometric_button)
+        self.combined_button = QPushButton("Физическая и геометрическая нелинейность (R12)…")
+        self.combined_button.setMinimumHeight(36)
+        self.combined_button.setToolTip("Отдельное окно исследовательского режима R12 (D-074): модель ILY-INC-EXP-VK в перемещениях (u, v, w), "
+                                        "CC-IMM / SS-M1, N = 1, МППУ → КК-МВИ → Ньютон полушага; RESEARCH / NOT_QUALIFIED")
+        self.combined_button.clicked.connect(lambda: self.vkRequested.emit("R12"))
+        card.body.addWidget(self.combined_button)
         card.body.addWidget(label(MODELS_TEXT, "secondary", wrap=True))
         return card
 

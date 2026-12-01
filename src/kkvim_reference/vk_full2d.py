@@ -248,15 +248,23 @@ def compare(folder) -> dict:
     levels = [lv for lv in doc["levels"] if lv["accepted"]]
     t0 = time.perf_counter()
     ref = newton(pl, [lv["q_bar"] for lv in levels]) if levels else []
+    from kkvim_reference.vk_galerkin import reference_curve
+    cont = reference_curve(boundary, [lv["q_bar"] for lv in levels], lam=b / a, nu=nu) if levels else []
     rows = []
-    for lv, r in zip(levels, ref):
+    for lv, r, c in zip(levels, ref, cont):
         k = lv["w_bar_centre"]
+        ok2d = r["status"] != "MAX_IT"
         rows.append({"level": lv["level"], "q_bar": lv["q_bar"], "kkvim_N1_w_bar_centre": k, "full2d_w_bar_centre": r["w_bar_centre"],
                      "full2d_status": r["status"], "full2d_residual": r["residual"],
-                     "relative_difference": None if r["status"] == "MAX_IT" else k / r["w_bar_centre"] - 1.0})
+                     "relative_difference": k / r["w_bar_centre"] - 1.0 if ok2d else None,
+                     "continuum_w_bar_centre": c["w_bar_centre"], "continuum_status": c["status"], "continuum_K_convergence": c["K_convergence"],
+                     "mesh_error_2d_vs_continuum": r["w_bar_centre"] / c["w_bar_centre"] - 1.0 if ok2d else None,
+                     "total_kkvim_vs_continuum": k / c["w_bar_centre"] - 1.0})
     return {"contract": CONTRACT, "package": str(folder), "package_status": doc["status"], "boundary": boundary, "grid": [pl.nx, pl.ny],
-            "independence": "same discrete equations J_h, own node-by-node assembly (no kkvim import); NOT an independent continuum reference",
-            "role": "method error of N = 1 (D-025): difference of KK-VIM N = 1 from the 2D solution of the same grid; not a criterion",
+            "independence": "full 2D: same discrete equations J_h, own node-by-node assembly (no kkvim import) — NOT an independent continuum "
+                            "reference; continuum: mixed Galerkin (kkvim_reference.vk_galerkin, polynomial K = 12/14) — independent of the scheme",
+            "role": "error separation (D-016, D-025): method error of N = 1 = N = 1 vs 2D of the same grid; mesh error = 2D vs continuum; "
+                    "observations, not criteria",
             "newton_criteria": "||g||/(q||f||) <= 1e-12, or rounding floor <= 1e-8 without halving (fixed before comparison)",
             "levels": rows, "wall_s": time.perf_counter() - t0}
 

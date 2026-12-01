@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
     savedRunRequested = Signal()
     shearRequested = Signal()  # R8/R9 (D-072): the separate window of the plate theories
     nonlinearRequested = Signal()  # R11 (D-071): the separate nonlinear window
+    vkRequested = Signal(str)  # R10 / R12 (D-073, D-074): the separate large-deflection windows ("R10" | "R12")
     settingsRequested = Signal()
     helpRequested = Signal()
 
@@ -137,6 +138,7 @@ class MainWindow(QMainWindow):
         self.start_view.savedRequested.connect(self.savedRunRequested)
         self.start_view.shearRequested.connect(self.shearRequested)
         self.start_view.nonlinearRequested.connect(self.nonlinearRequested)
+        self.start_view.vkRequested.connect(self.vkRequested)
         self.setup_view.runRequested.connect(self._start_run)
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
