@@ -29,8 +29,8 @@ COMMANDS = {"R10": "run-vk-n1", "R12": "run-vk-ilyushin-n1"}
 REQUIRED = {"R10": ("a", "b", "t", "E", "nu"), "R12": ("a", "b", "t", "sigma_s", "e_s")}
 FLAGS = {"a": "--a", "b": "--b", "t": "--t", "E": "--E", "nu": "--nu", "sigma_s": "--sigma-s", "e_s": "--e-s"}
 OPTIONS = {"R10": ("tau_out", "tau_res", "tau_in", "n_max", "s_max", "m_diverging", "max_halvings"),
-           "R12": ("tau_out", "tau_res", "tau_E", "j_floor", "eps_lim", "n_max", "s_max", "newton_max", "m_diverging", "max_halvings",
-                   "n_z", "c_round", "tau_unl")}
+           "R12": ("tau_out", "tau_res", "tau_E", "j_floor", "eps_lim", "n_max", "s_max", "newton_max", "tau_in", "m_diverging",
+                   "max_halvings", "n_z", "c_round", "tau_unl")}
 INTEGER_OPTIONS = ("n_max", "s_max", "m_diverging", "max_halvings", "newton_max", "n_z")
 REFERENCE = {"R10": ("kkvim_reference.vk_full2d", "kkvim-r10-full2d/1"), "R12": ("kkvim_reference.r12_full2d", "kkvim-r12-full2d/1")}
 

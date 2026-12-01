@@ -554,7 +554,7 @@ class VKAnalysisWindow(QMainWindow):
         col.addWidget(fig)
         col.addWidget(ifig)
         self.energy_figure = None
-        if "Pi_h" in cols:
+        if "Pi_h [J]" in cols:
             def t_e(lang):
                 return ("Энергии R12: Π_h(zⁿ) и убывание замороженной Π_s за шаг МППУ" if lang == "ru"
                         else "R12 energies: Π_h(z^n) and the frozen descent of Π_s per MPPU step")
@@ -564,12 +564,12 @@ class VKAnalysisWindow(QMainWindow):
 
             efig = VKChart(self.session, self.view, "r12_energy_history", t_e, a_e, (("level", ""), ("n", ""), ("value", "J")),
                            (("step", ""), ("value", "")))
-            efig.add_curve("Pi_h", "Π_h(zⁿ), Дж", lambda lang: "Π_h", lambda: ([r["step"] for r in outer], [_f(r["Pi_h"]) for r in outer]),
-                           lambda: [(r["level"], r["n"], _f(r["Pi_h"])) for r in outer], "accent", "o", index=0)
-            if "dPi_s_frozen" in cols:
+            efig.add_curve("Pi_h", "Π_h(zⁿ), Дж", lambda lang: "Π_h", lambda: ([r["step"] for r in outer], [_f(r["Pi_h [J]"]) for r in outer]),
+                           lambda: [(r["level"], r["n"], _f(r["Pi_h [J]"])) for r in outer], "accent", "o", index=0)
+            if "dPi_s_frozen [J]" in cols:
                 efig.add_curve("dPi_s", "Π_s(zⁿ⁺¹; Ēⁿ) − Π_s(zⁿ; Ēⁿ) ≤ 0 (C5)", lambda lang: "frozen descent (C5)",
-                               lambda: ([r["step"] for r in outer], [_f(r["dPi_s_frozen"]) for r in outer]),
-                               lambda: [(r["level"], r["n"], _f(r["dPi_s_frozen"])) for r in outer], "status.warning", "t", "dash", index=1, width=1)
+                               lambda: ([r["step"] for r in outer], [_f(r["dPi_s_frozen [J]"]) for r in outer]),
+                               lambda: [(r["level"], r["n"], _f(r["dPi_s_frozen [J]"])) for r in outer], "status.warning", "t", "dash", index=1, width=1)
             efig.attach()
             self.energy_figure = efig
             col.addWidget(efig)

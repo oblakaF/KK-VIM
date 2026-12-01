@@ -154,3 +154,56 @@ def test_six_models_on_the_start_view(qapp, tmp_path):
     gui.main_window.close()
     gui.main_window.deleteLater()
     qapp.processEvents()
+
+
+R12 = {"a": 1.0, "b": 1.0, "t": 0.02, "sigma_s": 4.2e7, "e_s": 8e-4, "bc": "CC-IMM", "q_bar_levels": [1.0, 5.0], "n_x": 8, "n_y": 8}
+
+
+def test_r12_window_analysis_reference_report(qapp, tmp_path):
+    w = VKRunWindow(Session(settings=None), "R12", tmp_path / "runs")
+    w.set_inputs(R12)
+    rec = run(qapp, w)
+    assert rec["state"] == vj.SAVED and rec["exit_code"] == 0, rec["stderr"]
+    assert rec["argv"][rec["argv"].index("kkvim") + 1] == "run-vk-ilyushin-n1"
+    gui = GuiApplication(Session(settings=None), protocol_dir=tmp_path / "proto")
+    win = gui.open_vk_package(rec["folder"])
+    assert isinstance(win, VKAnalysisWindow) and win.family == "R12"
+    tabs = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert tabs == ["Обзор", "Нагрузка — прогиб", "Итерации", "Материал", "Поля", "Значения"]
+    assert win.energy_figure is not None and win.material_figure is not None   # energies: the R12 descent statement applies
+    win.start_reference()
+    t0 = time.monotonic()
+    while win.reference_job is not None and time.monotonic() - t0 < 300:
+        qapp.processEvents()
+        time.sleep(0.05)
+    assert win.reference is not None and win.reference["contract"] == "kkvim-r12-full2d/1"
+    assert all(r["full2d_status"] == "CONVERGED" for r in win.reference["levels"])
+    report = win.build_report(tmp_path / "report", "en")
+    files = {p.relative_to(report["folder"]).as_posix() for p in report["folder"].rglob("*") if p.is_file()}
+    assert {"report.pdf", "figures/energy_history.png", "figures/material.png", "tables/references.json"} <= files
+    saved = win.save_package(tmp_path / "saved")
+    again = gui.open_saved(str(saved))
+    assert isinstance(again, VKAnalysisWindow) and again.pkg.doc == win.pkg.doc
+    for x in (w, win, again):
+        x.close()
+        x.deleteLater()
+    gui.main_window.runs.shutdown()
+    gui.main_window.close()
+    gui.main_window.deleteLater()
+    qapp.processEvents()
+
+
+def test_r12_stop_leaves_no_package_and_no_process(qapp, tmp_path):
+    w = VKRunWindow(Session(settings=None), "R12", tmp_path / "runs")
+    w.set_inputs(dict(R12, q_bar_levels=[1.0, 2.0, 5.0, 10.0, 20.0], n_x=16, n_y=16))
+    job = w.start()
+    t0 = time.monotonic()
+    while len(job.events) < 3 and time.monotonic() - t0 < 120:
+        qapp.processEvents()
+        time.sleep(0.02)
+    rec = w.cancel()
+    assert rec["state"] == vj.CANCELLED and job._process.poll() is not None
+    assert not any((tmp_path / "runs").glob("*/result.json")) and not any((tmp_path / "runs").glob(".*kkvim-partial*"))
+    w.close()
+    w.deleteLater()
+    qapp.processEvents()
