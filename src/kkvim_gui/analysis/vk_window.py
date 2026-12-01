@@ -145,7 +145,7 @@ class VKChart(Figure):
         pen = None if dash == "none" else pg.mkPen(t.get(colour, colour), width=width, style=style)
         item = self.plot.plot(pen=pen, symbol=symbol, symbolSize=7, symbolBrush=t.get(colour, colour), name=name)
         self.items[key] = item
-        self.specs.append((key, name, legend, xy, rows, default_style(index, "solid" if dash == "none" else dash, symbol)))
+        self.specs.append((key, name, legend, xy, rows, default_style(index, dash, symbol)))  # "none": points only (also in the publication figure)
         return item
 
     def redraw(self):
@@ -567,7 +567,7 @@ class VKAnalysisWindow(QMainWindow):
             efig.add_curve("Pi_h", "Π_h(zⁿ), Дж", lambda lang: "Π_h", lambda: ([r["step"] for r in outer], [_f(r["Pi_h [J]"]) for r in outer]),
                            lambda: [(r["level"], r["n"], _f(r["Pi_h [J]"])) for r in outer], "accent", "o", index=0)
             if "dPi_s_frozen [J]" in cols:
-                efig.add_curve("dPi_s", "Π_s(zⁿ⁺¹; Ēⁿ) − Π_s(zⁿ; Ēⁿ) ≤ 0 (C5)", lambda lang: "frozen descent (C5)",
+                efig.add_curve("dPi_s", "Π_s(zⁿ⁺¹; Ēⁿ) − Π_s(zⁿ; Ēⁿ) ≤ 0 (C5)", lambda lang: "frozen descent (C5)" if lang == "en" else "спуск Π_s (C5)",
                                lambda: ([r["step"] for r in outer], [_f(r["dPi_s_frozen [J]"]) for r in outer]),
                                lambda: [(r["level"], r["n"], _f(r["dPi_s_frozen [J]"])) for r in outer], "status.warning", "t", "dash", index=1, width=1)
             efig.attach()
@@ -605,7 +605,7 @@ class VKAnalysisWindow(QMainWindow):
             return e, ss * (1 - np.exp(-e / es))
 
         fig.add_curve("law", "σᵢ = σ_s(1 − exp(−eᵢ/e_s)) (A12)", lambda lang: "law A12", lambda: (law()[0], law()[1] * 1e-6),
-                      lambda: [(float(a), float(b)) for a, b in zip(*law())], "text.secondary", "o", "solid", index=0, width=1)
+                      lambda: [(float(a), float(b)) for a, b in zip(*law())], "text.secondary", None, "solid", index=0, width=2)
         fig.add_curve("points", "узлы: низ и верх", lambda lang: "nodes: bottom and top" if lang == "en" else "узлы: низ и верх",
                       lambda: (points()[0], points()[1] * 1e-6), lambda: [(float(a), float(b)) for a, b in zip(*points())],
                       "accent", "o", "none", index=1)

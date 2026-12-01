@@ -9,6 +9,18 @@
 
 ## Текущая стадия
 
+**Обновление 2026-12-01 — R10 и R12: исследовательские реализации геометрической и совместной нелинейности, N = 1 (D-073, D-074).**
+Ветка `builder/r10-r12-nonlinear-workflow` от `271b7322` (`integration/static-research-release`), worktree `D:\git\KK-VIM`.
+R10 — пластина Кирхгофа–Лява с деформациями фон Кармана в смешанной форме (w, F), ГУ SS-M1 и CC-M2 с полной мембранной частью,
+алгоритм II (полный НК → КК-МВИ линеаризованной связанной системы), `src/kkvim/geometric/`, команда `python -m kkvim run-vk-n1`,
+эталоны `kkvim_reference.vk_full2d`, `vk_galerkin`, `vk_displacement`, `vk_benchmarks` (сохранён FAIL Zhang SSSS-2 при q̄ = 360 и 500).
+R12 — модель проекта ILY-INC-EXP-VK в перемещениях (u, v, w), ГУ CC-IMM и SS-M1, вложенность V-1 (МППУ → КК-МВИ → Ньютон полушага с
+линейным поиском) с условиями C1–C7, `src/kkvim/combined/`, команда `python -m kkvim run-vk-ilyushin-n1`, эталон
+`kkvim_reference.r12_full2d`. В приложении — шесть моделей (кнопки R10 и R12 на стартовой странице, общее окно анализа и отчёт PDF).
+Описание — `docs/R10_R12_IMPLEMENTATION.md`. Все результаты — RESEARCH / NOT_QUALIFIED; числа — PROPOSED_RESEARCH (D-073, D-074),
+ENGINEERING_DEFAULT или USER_SUPPLIED; Q-118 (пол округления невязок R10 на сетках > 40), Q-119 (инженерные числа R12, разгрузка SS-M1).
+R7, R10, R11, R12 не приняты. Push, PR и merge — только по отдельному разрешению. **D1_START = BLOCKED.**
+
 **Обновление 2026-11-29 — объединённое исследовательское приложение: R6, R8/R9, R11 (D-070, D-071, D-072).** Локальная ветка
 `integration/static-research-release` (KK-VIM-COMPLETE-STATIC-RESEARCH-RELEASE-01) объединяет обычными merge ветки
 `builder/r6-moments-stresses-workflow` (с исправлениями Python 3.13), `builder/r8-r9-shear-workflow` и `builder/r11-physical-nonlinearity`.

@@ -158,6 +158,20 @@ uv run python -m kkvim run-nonlinear-cccc-n1 --a 1 --b 1 --t 0.02 --sigma-s 4.2e
 
 Модель ILY-INC-EXP (деформационная теория Ильюшина, μ = ½, c_J = 4/3, закон σᵢ = σ_s(1 − exp(−eᵢ/e_s))), МППУ → КК-МВИ N = 1, монотонное нагружение (D-071). Результат — RESEARCH / NOT_QUALIFIED; числа остановки — предложенные рецензией (PROPOSED) или заданные пользователем. Папка `--out` должна быть новой. В GUI — кнопка «Физическая нелинейность (R11)…» на главной странице. Подробно: `docs/R11_NONLINEAR_IMPLEMENTATION.md`.
 
+## Геометрическая (R10) и совместная (R12) нелинейность (только исследование)
+
+```
+uv run python -m kkvim run-vk-n1 --a 1 --b 1 --t 0.01 --E 2.1e11 --nu 0.3 --bc SS-M1 --q-bar 1 25 100 250 --nx 32 --ny 32 --out scratch/r10
+uv run python -m kkvim run-vk-ilyushin-n1 --a 1 --b 1 --t 0.02 --sigma-s 4.2e7 --e-s 8e-4 --bc CC-IMM --q-bar 1 5 10 20 --nx 16 --ny 16 --out scratch/r12
+```
+
+R10 (D-073): фон Карман, смешанная форма (w, F), SS-M1 / CC-M2 (полные изгибные и мембранные условия), алгоритм II — полный
+Ньютон–Канторович → КК-МВИ линеаризованной связанной системы, N = 1. R12 (D-074): модель проекта ILY-INC-EXP-VK в перемещениях,
+CC-IMM / SS-M1, МППУ → КК-МВИ → Ньютон полушага с линейным поиском, условия спуска C1–C7. Эталоны: `python -m kkvim_reference.vk_full2d`,
+`vk_benchmarks`, `r12_full2d` (`--package DIR --out FILE`). В GUI — кнопки «Геометрическая нелинейность (R10)…» и «Физическая и
+геометрическая нелинейность (R12)…». Подробно — [docs/R10_R12_IMPLEMENTATION.md](docs/R10_R12_IMPLEMENTATION.md). Статус:
+`RESEARCH / NOT_QUALIFIED`.
+
 ## Графический интерфейс на Windows
 
 Двойной щелчок по `KK-VIM-GUI.cmd`: при первом запуске и после изменения исходников программа собирается в `dist\kkvim-gui\` (нужен `uv`), затем открывается `kkvim-gui.exe`. Подробно — [docs/gui/WINDOWS_LAUNCH.md](docs/gui/WINDOWS_LAUNCH.md).
