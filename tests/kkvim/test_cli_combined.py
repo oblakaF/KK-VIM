@@ -37,6 +37,15 @@ def test_package_contract(tmp_path):
         assert col in header
 
 
+def test_existing_folder_is_kept_and_the_message_names_r12(tmp_path):
+    out = tmp_path / "full"
+    out.mkdir()
+    (out / "a").write_text("x")
+    p = kkvim(*BASE, "--bc", "CC-IMM", "--q-bar", "1", "--out", str(out))
+    assert p.returncode == 2 and "R12 не перезаписывает" in p.stderr and "R11" not in p.stderr, p.stderr
+    assert sorted(x.name for x in out.iterdir()) == ["a"] and (out / "a").read_text() == "x"
+
+
 def test_protective_and_refusals(tmp_path):
     out = tmp_path / "p"
     p = kkvim(*BASE, "--bc", "CC-IMM", "--q-bar", "5", "--n-max", "2", "--out", str(out))

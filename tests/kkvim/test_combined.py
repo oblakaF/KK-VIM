@@ -168,6 +168,8 @@ def test_CN6_error_energy_increase_artificial(monkeypatch):
     monkeypatch.setattr(Discrete, "true_energy", growing)
     r = run("CC-IMM", [5.0], n=8)
     assert r.levels[0].status == sv.ERROR_ENERGY_INCREASE
+    detail = r.levels[0].detail  # the engineering allowance is not presented as an approved bound or as a proof
+    assert "c_round = 16" in detail and "ENGINEERING_DEFAULT / NOT_APPROVED" in detail and "not a definitive proof" in detail
 
 
 def test_CN7_relaxation_gives_descent_not_guaranteed_and_no_energy_error(monkeypatch):

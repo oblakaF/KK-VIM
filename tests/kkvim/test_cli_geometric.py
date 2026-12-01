@@ -45,7 +45,9 @@ def test_refusals(tmp_path):
     out = tmp_path / "x"
     out.mkdir()
     (out / "a").write_text("x")
-    assert kkvim(*BASE, "--bc", "SS-M1", "--q-bar", "25", "--out", str(out)).returncode == 2
+    p = kkvim(*BASE, "--bc", "SS-M1", "--q-bar", "25", "--out", str(out))
+    assert p.returncode == 2 and "R10 не перезаписывает" in p.stderr and "R11" not in p.stderr, p.stderr
+    assert sorted(x.name for x in out.iterdir()) == ["a"] and (out / "a").read_text() == "x"
     assert kkvim(*BASE, "--bc", "SS-M1", "--q-bar", "25", "--linearisation", "MMNK_LEVEL_START", "--no-subdivision",
                  "--out", str(tmp_path / "y")).returncode == 2
     assert kkvim(*BASE, "--bc", "SSSS", "--q-bar", "25", "--out", str(tmp_path / "z")).returncode == 2

@@ -12,8 +12,9 @@ next direction <= tau_in; INNER_NOT_CONVERGED at s_max. The whole inner solve mu
 (within the rounding model) — recorded and checked.
 
 MPPU step n: Ebar^{n+1} = E_s(e_i(z^{n+1})) / E_0 at every (gp, z) exactly (C3, no relaxation). True energy Pi_h(z^{n+1}) must not
-exceed Pi_h(z^n) beyond the rounding model (C7): otherwise, with C1-C6 holding and C5 verified, ERROR_ENERGY_INCREASE (an
-implementation error); if C5 or C3 do not hold, no such conclusion (DESCENT_NOT_GUARANTEED). Stop: (a) contraction estimate,
+exceed Pi_h(z^n) beyond the rounding model (C7): otherwise, with C1-C6 holding and C5 verified, ERROR_ENERGY_INCREASE (a
+protective stop indicating a possible implementation error; the allowance c_round is ENGINEERING_DEFAULT / NOT_APPROVED, so not a
+definitive proof); if C5 or C3 do not hold, no such conclusion (DESCENT_NOT_GUARANTEED). Stop: (a) contraction estimate,
 (b) true projected residuals, (c) max |dEbar| — all with the inner loop converged -> CONVERGED. Protective: STRAIN_LIMIT, DIVERGING,
 SLOW_CONTRACTION, MAX_OUTER, ERROR_NONFINITE.
 """
@@ -303,8 +304,10 @@ def solve_level(disc, fac, Ebar, q, policy: Policy, on_outer=None) -> LevelOutco
             return out
         if dPi_h > h_round and descent_guaranteed:
             out.status, out.s_total = ERROR_ENERGY_INCREASE, s
-            out.detail = (f"n = {n}: Pi_h rose by {dPi_h:.3e} > rounding model {h_round:.3e} with C1-C7 holding (C5 verified): an "
-                          "implementation error by R12r 5.2")
+            out.detail = (f"n = {n}: Pi_h rose by {dPi_h:.3e} > the implemented rounding allowance {h_round:.3e} with C1-C7 holding "
+                          f"(C5 verified): protective stop. By R12r 5.2 this indicates a possible implementation error; the allowance "
+                          f"(c_round = {policy.c_round:g}) is ENGINEERING_DEFAULT / NOT_APPROVED, not an approved rigorous rounding "
+                          "bound, so the stop is not a definitive proof of an implementation defect")
             out.fac, out.Ebar = fac_new, Ebar_new
             return out
         fac, Ebar, ABD, Pi, Bt, w_prev = fac_new, Ebar_new, ABD_new, Pi_new, Bt_new, w_new

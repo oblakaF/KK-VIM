@@ -286,12 +286,13 @@ def result_texts(args, argv, result) -> dict:
 
 # --- saving ------------------------------------------------------------------------------------------------------------------
 
-def check_folder(out: Path) -> None:
+def check_folder(out: Path, model: str = "R11") -> None:
+    """``model``: the label in the message (R11 here; R10 and R12 share this check)."""
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        raise cli.OutputExistsError(f"{out} уже существует и не пуста: R11 не перезаписывает папки результатов; укажите новую папку")
+        raise cli.OutputExistsError(f"{out} уже существует и не пуста: {model} не перезаписывает папки результатов; укажите новую папку")
 
 
-def save(out: Path, texts: dict) -> Path:
+def save(out: Path, texts: dict, model: str = "R11") -> Path:
     """Write the package into a hidden sibling folder and rename it to ``out`` (``out`` must not exist or be empty)."""
     parent = out.resolve().parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -302,7 +303,7 @@ def save(out: Path, texts: dict) -> Path:
                 f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
-        check_folder(out)
+        check_folder(out, model)
         if out.exists():
             out.rmdir()
         os.rename(stage, out)

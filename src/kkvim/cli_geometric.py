@@ -298,7 +298,7 @@ def exit_code(result) -> int:
 def main(args, argv) -> int:
     try:
         policy = policy_of(args)
-        check_folder(args.out)
+        check_folder(args.out, "R10")
     except (OptionError, cli.OutputExistsError) as exc:
         cli._say(sys.stderr, f"Расчёт не выполнен: {exc}")
         return cli.EXIT_USAGE
@@ -319,7 +319,7 @@ def main(args, argv) -> int:
         cli._say(sys.stderr, f"Расчёт не выполнен: {result.status}: {result.reason}")
         return code
     try:
-        save(args.out, texts)
+        save(args.out, texts, "R10")
     except KeyboardInterrupt:
         cli._say(sys.stderr, "Сохранение прервано пользователем; папка результатов не создана.")
         return EXIT_INTERRUPTED
