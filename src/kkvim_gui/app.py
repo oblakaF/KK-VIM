@@ -84,6 +84,9 @@ class GuiApplication:
         self.main_window.nonlinearRequested.connect(self.open_nonlinear)
         self.nonlinear_window = None
         self.nonlinear_workspace = None if protocol_dir is None else Path(protocol_dir) / "r11"
+        self.main_window.vkRequested.connect(self.open_vk)  # R10 / R12 (D-073, D-074): the separate large-deflection windows
+        self.vk_windows = {}
+        self.vk_workspace = {m: (None if protocol_dir is None else Path(protocol_dir) / m.lower()) for m in ("R10", "R12")}
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -121,6 +124,10 @@ class GuiApplication:
 
         if nonlinear_package.is_package(folder):  # R11 (D-071): its own analysis window, never the linear one
             return self.open_nonlinear_package(folder)
+        from kkvim_gui.backend import vk_package
+
+        if vk_package.is_package(folder):  # R10 / R12 (D-073, D-074): their own analysis window, never the linear one
+            return self.open_vk_package(folder)
         try:
             outcome = saved_run.load(folder)
         except (saved_run.SavedRunError, OSError, KeyError, ValueError) as exc:
@@ -203,6 +210,38 @@ class GuiApplication:
             window = open_package(self.session, folder, self.nonlinear_workspace)
         except (nonlinear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R11 не открыт", f"Папка не открыта как пакет R11: {exc}")
+            return None
+        return self._show(window)
+
+    def open_vk(self, model):
+        """«Геометрическая нелинейность (R10)…» / «Физическая и геометрическая нелинейность (R12)…»: the input-and-run window."""
+        from kkvim_gui.main_window.vk_view import VKRunWindow
+
+        window = self.vk_windows.get(model)
+        if window is None:
+            window = VKRunWindow(self.session, model, self.vk_workspace[model])
+            window.packageReady.connect(self.open_vk_package)
+            window.settingsRequested.connect(lambda: self.open_settings(window))
+            window.helpRequested.connect(self.help.open_search)
+            self.help.install(window)
+            self.vk_windows[model] = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
+    def open_vk_package(self, folder):
+        """The analysis window of a saved R10 / R12 package (values read from its files, nothing recomputed)."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.analysis.vk_window import open_package
+        from kkvim_gui.backend import vk_package
+
+        family = vk_package.family_of(folder)
+        try:
+            window = open_package(self.session, folder, self.vk_workspace.get(family or "R10"))
+        except (vk_package.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Расчёт R10 / R12 не открыт", f"Папка не открыта как пакет R10 / R12: {exc}")
             return None
         return self._show(window)
 
@@ -309,6 +348,8 @@ class SmokeTest:
             return self._start_shear()
         if self.case is not None and self.case.get("mode") == "nonlinear":
             return self._start_nonlinear()
+        if self.case is not None and self.case.get("mode") == "vk":
+            return self._start_vk()
         self._shot(main, "screen_start.png")
         main.set_state("setup")
         if self.case is not None:
@@ -876,6 +917,112 @@ class SmokeTest:
         self._finish(0 if ok else 1, "ok" if ok else f"R11 checks failed: {[k for k, v in checks.items() if not v]}")
 
 
+    # --- R10 / R12 (D-073, D-074): the large-deflection workflows through their own windows --------------------------------------
+
+    def _start_vk(self):
+        main = self.gui.main_window
+        model = self.case.get("model", "R10")
+        tag = self.case.get("tag", model.lower())
+        self._shot(main, "screen_start.png")
+        (main.start_view.geometric_button if model == "R10" else main.start_view.combined_button).click()  # the user's «Модель расчёта»
+        QApplication.processEvents()
+        w = self.gui.vk_windows[model]
+        w.workspace = self.folder / f"{model.lower()}_runs"
+        self.gui.vk_workspace[model] = self.folder / f"{model.lower()}_work"
+        w.set_inputs(self.case.get("inputs", {}))
+        QApplication.processEvents()
+        self._shot(w, f"screen_{tag}_input.png")
+        self.report.update(installation=installation_record(), mode="vk", model=model, vk_inputs=w.inputs())
+        job = w.start()
+        if job is None:
+            return self._finish(1, f"the {model} run did not start: " + w.state.text())
+        self.vk_jobs = [job]
+        self.report.update(stage="running", vk_argv=job.argv[1:])
+        self.timer.timeout.disconnect()
+        self.timer.timeout.connect(self._poll_vk)
+        self.timer.start()
+        return job
+
+    def _poll_vk(self):
+        model = self.case.get("model", "R10")
+        w = self.gui.vk_windows[model]
+        cancel_after = self.case.get("cancel_after_events")
+        if w.job is not None:
+            if cancel_after is not None and len(w.job.events) >= cancel_after:
+                self._shot(w, f"screen_{self.case.get('tag', model.lower())}_running.png")
+                w.cancel()  # the confirmed «Стоп»
+            elif time.monotonic() - self.t0 > self.TIMEOUT:
+                self._finish(2, "timeout")
+            return
+        self.timer.stop()
+        try:
+            self._after_vk()
+        except Exception:  # noqa: BLE001 - reported in smoke.json and by the exit code
+            self._finish(1, traceback.format_exc())
+
+    def _after_vk(self):
+        import hashlib
+
+        model, case = self.case.get("model", "R10"), self.case
+        tag = case.get("tag", model.lower())
+        w = self.gui.vk_windows[model]
+        expect = case.get("expect", {})
+        rec = w.record
+        out = {"state": rec["state"], "exit_code": rec["exit_code"], "events": len(rec["events"]), "wall_s": round(rec["wall_s"], 2),
+               "state_text": w.state.text(), "stderr_tail": rec["stderr"][-400:]}
+        QApplication.processEvents()
+        self._shot(w, f"screen_{tag}_finished.png")
+        checks = {"state": rec["state"] == expect.get("state", "saved"), "exit_code": rec["exit_code"] == expect.get("exit_code", 0)}
+        if rec["state"] == "cancelled":
+            runs = self.folder / f"{model.lower()}_runs"
+            checks["no_package_after_stop"] = not any(runs.glob("*/result.json"))
+            checks["no_partial_folder"] = not any(runs.glob(".*kkvim-partial*"))
+        else:
+            folder = Path(rec["folder"])
+
+            def digests():
+                return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.iterdir()) if p.is_file()}
+
+            before = digests()
+            win = self.gui.open_vk_package(str(folder))
+            doc = win.pkg.doc
+            out.update(status=doc["status"], levels=[lv["status"] for lv in doc["levels"]], accepted=doc["levels_accepted"],
+                       q_bar=[lv["q_bar"] for lv in doc["levels"]], w_centre_over_t=[lv.get("w_centre_over_t") for lv in doc["levels"]],
+                       boundary=doc["model"]["boundary"]["label"], tabs=[win.tabs.tabText(i) for i in range(win.tabs.count())], package=str(folder))
+            checks["status"] = doc["status"] == expect.get("status", "COMPLETED_ALL_LEVELS")
+            if "levels" in expect:
+                checks["levels"] = out["levels"] == expect["levels"]
+            for i in range(win.tabs.count()):
+                win.tabs.setCurrentIndex(i)
+                QApplication.processEvents()
+                self._shot(win, f"screen_{tag}_tab{i}.png")
+            if case.get("reference"):
+                win.tabs.setCurrentIndex(1)
+                win.reference_button.click()
+                self._wait_for(lambda: win.reference_job is None, case.get("reference_timeout", 300))
+                ref = win.reference
+                out["reference_info"] = win.reference_info.text()
+                out["reference"] = None if ref is None else ref["levels"]
+                checks["reference"] = ref is not None and {r["level"] for r in ref["levels"]} == {lv["level"] for lv in doc["levels"] if lv["accepted"]}
+                QApplication.processEvents()
+                self._shot(win, f"screen_{tag}_reference.png")
+            if win.field_levels:
+                win.tabs.setCurrentIndex([win.tabs.tabText(i) for i in range(win.tabs.count())].index("Поля"))
+            report = win.build_report(self.folder / "report", case.get("report_lang", "ru"))
+            files = sorted(p.relative_to(report["folder"]).as_posix() for p in report["folder"].rglob("*") if p.is_file())
+            out["report"] = {"folder": str(report["folder"]), "files": files, "pdf_bytes": report["pdf"].stat().st_size}
+            checks["report"] = "report.pdf" in files and "manifest.json" in files and "tables/load_deflection.csv" in files
+            saved = win.save_package(self.folder / "saved")
+            again = self.gui.open_saved(str(saved))
+            checks["reopened"] = type(again).__name__ == "VKAnalysisWindow" and again.pkg.doc == doc
+            checks["source_unchanged"] = digests() == before
+            out["saved"] = str(saved)
+        checks["no_processes_left"] = not self.processes_left() and all(j._process.poll() is not None for j in self.vk_jobs)
+        out["checks"] = checks
+        self.report[model.lower()] = out
+        ok = all(checks.values())
+        self._finish(0 if ok else 1, "ok" if ok else f"{model} checks failed: {[k for k, v in checks.items() if not v]}")
+
     def _finish(self, code, text):
         self.report.update(exit_code=code, result=text, seconds=round(time.monotonic() - self.t0, 2))
         (self.folder / "smoke.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2),
@@ -886,6 +1033,8 @@ class SmokeTest:
             self.gui.shear_window.close()
         if self.gui.nonlinear_window is not None:  # R11: closing stops a running calculation (no process left)
             self.gui.nonlinear_window.close()
+        for window in self.gui.vk_windows.values():  # R10 / R12: closing stops a running calculation (no process left)
+            window.close()
         self.gui.main_window.runs.shutdown()
         self.app.exit(code)
 

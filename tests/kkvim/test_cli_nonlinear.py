@@ -71,8 +71,10 @@ def test_refusals_and_existing_folder(tmp_path, capsys):
     assert code == cli.EXIT_USAGE and not out.exists()
     (tmp_path / "full").mkdir()
     (tmp_path / "full" / "x.txt").write_text("keep", encoding="utf-8")
+    capsys.readouterr()
     code, out = run(tmp_path, "full", (1.0,))
     assert code == cli.EXIT_USAGE and (out / "x.txt").read_text(encoding="utf-8") == "keep" and len(list(out.iterdir())) == 1
+    assert "R11 не перезаписывает" in capsys.readouterr().err
     (tmp_path / "empty").mkdir()
     code, out = run(tmp_path, "empty", (1.0,))
     assert code == 0 and (out / "result.json").is_file()
