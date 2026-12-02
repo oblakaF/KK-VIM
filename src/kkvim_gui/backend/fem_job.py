@@ -207,7 +207,8 @@ def fem_record(job_record: dict) -> dict:
     return {"state": OK, "reason": "", "inputs": job_record["inputs"], "method": job_record.get("method", ""),
             "source": job_record.get("source", ""), "D": job_record["D"],
             "mesh": {k: v for k, v in mesh.items() if k not in ("p", "t")}, "boundary": job_record.get("boundary"),
-            "w_centre_m": res.get("w_centre_m"), "beta_a": res.get("beta_a"), "centre_reason": res.get("centre_reason", ""),
+            "w_centre_m": res.get("w_centre_m"), "beta_a": res.get("beta_a"), "beta_reason": res.get("beta_reason", ""),
+            "centre_reason": res.get("centre_reason", ""),
             "w_max_abs_vertex": res.get("w_max_abs_vertex"), "element_extrema": res.get("element_extrema"),
             "element_role": res["element"]["role"], "recovered_role": res["recovered"]["role"],
             "conventions": res.get("conventions"), "units": res.get("units"), "checks": job_record.get("checks"),
@@ -292,18 +293,91 @@ class PackageError(ValueError):
     pass
 
 
+PACKAGE_FILES = ("arrays.npz", "w_vertex.csv", "element_values.csv")  # every package of kkvim-fem-package/1 lists all three
+ARRAY_KEYS = ("field", "p", "t") + tuple("element_" + k for k in ELEMENT_KEYS) + tuple("recovered_" + k for k in RECOVERED_KEYS)
+
+
+def _rigidity(E, t, nu):
+    """D = E t^3 / (12 (1 - nu^2)), the same expression as the worker (the GUI never imports the worker)."""
+    return E * t ** 3 / (12.0 * (1.0 - nu ** 2))
+
+
+def _check_consistency(record, arrays):
+    """The values saved in manifest.json against arrays.npz and the inputs: the copies must be identical (the same
+    float64 values, the same arithmetic as the worker), so a changed value is refused. No tolerance is involved."""
+    inputs = record.get("inputs") or {}
+    try:
+        a, t, E, nu, q = (float(inputs[k]) for k in ("a", "t", "E", "nu", "q"))
+        m_x, m_y = int(inputs["m_x"]), int(inputs["m_y"])
+    except (KeyError, TypeError, ValueError):
+        raise PackageError("входные данные пакета неполны") from None
+    field = arrays["field"]
+    if field.shape != (m_x + 1, m_y + 1):
+        raise PackageError(f"поле {field.shape} не соответствует сетке {m_x} × {m_y}")
+    if arrays["p"].ndim != 2 or arrays["p"].shape[0] != 2 or arrays["t"].ndim != 2 or arrays["t"].shape[0] != 3:
+        raise PackageError("сетка пакета повреждена")
+    ne = arrays["t"].shape[1]
+    if any(arrays["element_" + k].shape != (ne,) for k in ELEMENT_KEYS):
+        raise PackageError("число элементных значений не равно числу треугольников")
+    if record.get("D") != _rigidity(E, t, nu):
+        raise PackageError("D в manifest.json не соответствует E, t, ν пакета")
+    w_c = record.get("w_centre_m")
+    expected = float(field[m_x // 2, m_y // 2]) if m_x % 2 == 0 and m_y % 2 == 0 else None
+    if w_c != expected or (w_c is not None and not np.isfinite(w_c)):
+        raise PackageError("w в центре (manifest.json) не совпадает с полем arrays.npz")
+    beta = record.get("beta_a")
+    beta_expected = None if w_c is None or q == 0 else w_c * record["D"] / (q * a ** 4)
+    if beta != beta_expected:
+        raise PackageError("β в manifest.json не соответствует w в центре и входным данным")
+    finite = field[np.isfinite(field)]
+    wmax = record.get("w_max_abs_vertex") or {}
+    if finite.size == 0 or wmax.get("w_m") is None or abs(wmax["w_m"]) != float(np.abs(finite).max()):
+        raise PackageError("max |w| (manifest.json) не совпадает с полем arrays.npz")
+    for name, ext in (record.get("element_extrema") or {}).items():
+        values = arrays.get("element_" + name)
+        k = ext.get("index") if isinstance(ext, dict) else None
+        if (values is None or not isinstance(k, int) or not 0 <= k < values.size or ext.get("value") != float(values[k])
+                or abs(ext["value"]) != float(np.abs(values).max())):
+            raise PackageError(f"экстремум {name} (manifest.json) не совпадает с элементными значениями arrays.npz")
+
+
 def load_package(folder) -> dict:
-    """The record of a saved FEM package (values read from the files, never recomputed); hashes are checked."""
+    """The record of a saved FEM package (values read from the files, never recomputed), checked before it is returned.
+
+    - the manifest must list the SHA-256 of every file of the package (``PACKAGE_FILES``); a missing or partial list is
+      refused (never skipped), and every listed file must have its digest;
+    - arrays.npz must hold exactly the arrays of a record; the values kept in manifest.json (D, w in the centre, β, max |w|,
+      element extrema) must be the same as the arrays and the inputs give (``_check_consistency``).
+    Only one package format exists (kkvim-fem-package/1, always saved with the three digests), so every saved package
+    still opens. The digests detect an accidental change and a damaged file. They are ordinary hashes kept in the same
+    folder, not a signature: a deliberate change of the files together with the manifest is not detected, and no
+    authenticity is claimed."""
     folder = Path(folder)
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("format") != PACKAGE_FORMAT:
+    try:
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    except ValueError:
+        raise PackageError("manifest.json не прочитан (файл повреждён)") from None
+    if not isinstance(manifest, dict) or manifest.get("format") != PACKAGE_FORMAT:
         raise PackageError("папка не является пакетом МКЭ")
-    for name, digest in manifest.get("files_sha256", {}).items():
-        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != digest:
+    digests = manifest.get("files_sha256")
+    if not isinstance(digests, dict) or sorted(digests) != sorted(PACKAGE_FILES):
+        raise PackageError("в manifest.json нет контрольных сумм всех файлов пакета (" + ", ".join(PACKAGE_FILES) + ")")
+    for name in PACKAGE_FILES:
+        path = folder / name
+        if not path.is_file():
+            raise PackageError(f"нет файла {name}")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digests[name]:
             raise PackageError(f"файл {name} изменён после сохранения")
+    if not isinstance(manifest.get("record"), dict):
+        raise PackageError("в manifest.json нет записи расчёта")
     record = dict(manifest["record"])
-    with np.load(folder / "arrays.npz") as data:
+    if record.get("state") != OK:
+        raise PackageError("пакет не содержит выполненного расчёта МКЭ")
+    with np.load(folder / "arrays.npz", allow_pickle=False) as data:
+        if sorted(data.files) != sorted(ARRAY_KEYS):
+            raise PackageError("состав arrays.npz не соответствует пакету МКЭ")
         arrays = {k: np.array(data[k]) for k in data.files}
+    _check_consistency(record, arrays)
     for a in arrays.values():
         a.setflags(write=False)
     record["arrays"] = arrays

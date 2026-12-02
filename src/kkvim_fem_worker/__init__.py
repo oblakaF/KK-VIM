@@ -250,7 +250,11 @@ def solve(supports, a, b, t, E, nu, q, m_x, m_y, timing=None):
     result = {
         "w_centre_m": w_c,
         "centre_reason": "" if w_c is not None else "the centre (a/2, b/2) is not a mesh vertex (odd m_x or m_y): no value",
-        "beta_a": None if w_c is None else w_c * D / (q * a ** 4),
+        # beta = w_c D/(q a^4) is normalized by the load: undefined for q = 0 (the field is then exactly zero: K w = 0)
+        "beta_a": None if w_c is None or q == 0 else w_c * D / (q * a ** 4),
+        "beta_reason": ("" if w_c is not None and q != 0 else
+                        "q = 0: the load-normalized coefficient beta = w_c D/(q a^4) is undefined" if w_c is not None else
+                        "no centre value"),
         "w_max_abs_vertex": {"w_m": float(w_vertex[kmax]), "x": float(p[0, kmax]), "y": float(p[1, kmax]),
                              "definition": "largest |w| over the vertex DOFs (not the maximum of the piecewise quadratic)"},
         "field_m": field.tolist(),

@@ -64,7 +64,7 @@ def scalar_rows(record):
             ("Свободные граничные dw/dn", b["free_boundary_w_n"], "SSSS: M_n = 0 — естественное условие"),
             ("Граничные условия", b["note"], ""),
             ("w в центре", record["w_centre_m"], "m" if record["w_centre_m"] is not None else record["centre_reason"]),
-            ("β = w_c D/(q a⁴)", record["beta_a"], ""),
+            ("β = w_c D/(q a⁴)", record["beta_a"], record.get("beta_reason", "")),
             ("max |w| по вершинам", record["w_max_abs_vertex"]["w_m"],
              f"m при x = {record['w_max_abs_vertex']['x']:.6g}, y = {record['w_max_abs_vertex']['y']:.6g}; "
              + record["w_max_abs_vertex"]["definition"])]
@@ -185,7 +185,9 @@ class FemResultWindow(QMainWindow):
         self.w_plot, self.w_image = self._image(field, "w в вершинах (степени свободы Морли)", "мм")
         wc = r["w_centre_m"]
         mx = r["w_max_abs_vertex"]
-        text = (f"w в центре = {wc * MM:.9g} мм; β = {r['beta_a']:.10g}" if wc is not None else r["centre_reason"])
+        beta = (f"β = {r['beta_a']:.10g}" if r.get("beta_a") is not None else
+                "β не определён (q = 0: коэффициент нормирован нагрузкой)")
+        text = (f"w в центре = {wc * MM:.9g} мм; {beta}" if wc is not None else r["centre_reason"])
         text += f". max |w| по вершинам = {mx['w_m'] * MM:.9g} мм при x = {mx['x']:.6g} м, y = {mx['y']:.6g} м ({mx['definition']})."
         col = QVBoxLayout()
         col.addWidget(label(text, "secondary", wrap=True))

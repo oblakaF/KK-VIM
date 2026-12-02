@@ -107,3 +107,85 @@ def test_process_cli_and_independence(tmp_path):
                          capture_output=True, text=True)
     assert cli.returncode == 0 and json.loads(cli.stdout)["state"] == "ok"
     assert json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["result"]["field_m"]
+
+
+# --- KK-VIM-GUI-UNIFIED-COMPARISON-INTEGRATION-01: zero load (QA M-1) and package validation (QA M-2) -------------------
+
+@pytest.mark.parametrize("supports", ["SSSS", "CCCC"])
+def test_zero_load_gives_the_zero_field_and_an_undefined_beta(supports):
+    out = fw.compute(request(supports, q=0.0, m=8))
+    assert out["state"] == "ok", out["reason"]
+    res = out["result"]
+    assert res["w_centre_m"] == 0.0 and all(v == 0.0 for row in res["field_m"] for v in row)  # K w = 0 exactly
+    assert res["beta_a"] is None and "undefined" in res["beta_reason"]
+    assert out["checks"]["total_load_rel_err"] is None  # normalized by the load: not reported for q = 0
+    rec = fem_job.fem_record(fem_job.parse_output(json.dumps(out), out["inputs"]))
+    assert rec["state"] == fem_job.OK and rec["beta_a"] is None and rec["beta_reason"]
+    assert fw.compute(request(supports, q=1000.0, m=8))["result"]["beta_reason"] == ""
+
+
+def _saved(tmp_path, q=1000.0):
+    sent = request("CCCC", q=q, m=8)
+    rec = fem_job.fem_record(fem_job.parse_output(json.dumps(fw.compute(sent)), sent))
+    return fem_job.save_package(rec, tmp_path / "pkg")
+
+
+def _edit_manifest(folder, change):
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    change(manifest)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_zero_load_package_reopens(tmp_path):
+    back = fem_job.load_package(_saved(tmp_path, q=0.0))
+    assert back["w_centre_m"] == 0.0 and back["beta_a"] is None
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: m.pop("files_sha256"),  # no digests: never accepted as "nothing to check"
+    lambda m: m["files_sha256"].pop("arrays.npz"),  # a partial list
+    lambda m: m.update(files_sha256={}),
+    lambda m: m["record"].update(w_centre_m=m["record"]["w_centre_m"] * 10),  # a saved value changed
+    lambda m: m["record"].update(beta_a=m["record"]["beta_a"] * 1.000001),
+    lambda m: m["record"].update(D=m["record"]["D"] * 2),
+    lambda m: m["record"]["w_max_abs_vertex"].update(w_m=1.0),
+    lambda m: m["record"]["element_extrema"]["Mx"].update(value=0.5),
+    lambda m: m["record"]["inputs"].update(m_x=10),
+    lambda m: m["record"].update(state="error"),
+    lambda m: m.update(record=None),
+])
+def test_inconsistent_package_is_refused(tmp_path, change):
+    folder = _saved(tmp_path)
+    fem_job.load_package(folder)  # unchanged: opens
+    _edit_manifest(folder, change)
+    with pytest.raises(fem_job.PackageError):
+        fem_job.load_package(folder)
+
+
+def test_damaged_files_are_refused(tmp_path):
+    folder = _saved(tmp_path)
+    (folder / "manifest.json").write_text("{\"format\": \"kkvim-fem-pack", encoding="utf-8")
+    with pytest.raises(fem_job.PackageError):
+        fem_job.load_package(folder)
+    folder = _saved(tmp_path / "b")
+    (folder / "element_values.csv").unlink()
+    with pytest.raises(fem_job.PackageError):
+        fem_job.load_package(folder)
+
+
+def test_arrays_and_digest_replaced_together_are_still_checked_against_the_manifest(tmp_path):
+    """A consistent-looking package whose field was replaced (digest updated) is refused by the value check."""
+    import hashlib
+
+    import numpy as np
+
+    folder = _saved(tmp_path)
+    with np.load(folder / "arrays.npz") as data:
+        arrays = {k: np.array(data[k]) for k in data.files}
+    arrays["field"] = arrays["field"] * 2
+    np.savez(folder / "arrays.npz", **arrays)
+    _edit_manifest(folder, lambda m: m["files_sha256"].update(
+        {"arrays.npz": hashlib.sha256((folder / "arrays.npz").read_bytes()).hexdigest()}))
+    with pytest.raises(fem_job.PackageError):
+        fem_job.load_package(folder)

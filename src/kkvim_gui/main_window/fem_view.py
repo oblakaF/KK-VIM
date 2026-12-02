@@ -264,7 +264,8 @@ class FemRunWindow(QMainWindow):
                 continue
             i = r["inputs"]
             ld.setdefault(i["m_x"], []).append((i["q"], r["w_centre_m"]))
-            mr.setdefault(i["q"], []).append((i["m_x"], r["beta_a"]))
+            if r["beta_a"] is not None:  # q = 0: beta is undefined (load-normalized), the point is not drawn
+                mr.setdefault(i["q"], []).append((i["m_x"], r["beta_a"]))
         return {"load_deflection": {m: sorted(v) for m, v in ld.items()}, "refinement": {q: sorted(v) for q, v in mr.items()}}
 
     def refinement_rows(self):
