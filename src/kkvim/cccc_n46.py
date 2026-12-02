@@ -23,7 +23,8 @@ half-step s = 2 is ``cccc_n23._half_step_2`` unchanged (D-068: the sequence of D
     D  QR of V only after RN-5 (G2), the companion G R^T
     E  RT-7 (R7-1...R7-3) on the saved V, the actual G2 and the RN-5 of this run; failed -> stop, G2 is not used for assembly or solve
     F  the X-half-step on G2 (x and y exchanged): C-3+ with its premises, B-C, the field X G2^T; no eta guard
-    G  half_steps >= 3: ``cccc_n23._guard_3``, a stop before the QR that would open s = 3
+    G  half_steps >= 3 (D-075): ``cccc_n23._continue`` unchanged, the certified continuation up to K <= 32 (binding, E-1, E-2 before each
+       QR, E-3 after it, the terminal half-step certified); the reasons name D-075
 
 Every stop before s = 2 keeps the field of s = 1 as diagnostic; it never proves a loss of rank. The reasons written by ``cccc_n23`` name D-065;
 for N = 4...6 the authorization is D-068, which this module appends to each reason. D-066 is not extended.
@@ -53,6 +54,7 @@ Statuses never raise: a refused input is a result with its status and reason, wi
 """
 
 import math
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -80,8 +82,10 @@ UNRESOLVED_C3PLUS_PREMISE = n23.UNRESOLVED_C3PLUS_PREMISE
 PROTECTIVE_STOP_FACTORIZATION = n23.PROTECTIVE_STOP_FACTORIZATION
 STOP_ZERO_FIELD = n23.STOP_ZERO_FIELD
 HALF_STEP_DONE = n23.HALF_STEP_DONE
+CERTIFICATE_EXECUTION_FAILURE = n23.CERTIFICATE_EXECUTION_FAILURE
 STATUSES = (COMPLETED_FIXED_HALF_STEPS, STOPPED_RANK_GUARD_UNCERTIFIED, STOP_BEFORE_QR_S1, NOT_EXECUTED_OUTSIDE_DOMAIN, ERROR_INPUT,
-            ERROR_NONFINITE, UNRESOLVED_C3PLUS_PREMISE, PROTECTIVE_STOP_FACTORIZATION, STOP_ZERO_FIELD)  # no STOPPED_ETA_GUARD (D-067)
+            ERROR_NONFINITE, UNRESOLVED_C3PLUS_PREMISE, PROTECTIVE_STOP_FACTORIZATION, STOP_ZERO_FIELD,
+            CERTIFICATE_EXECUTION_FAILURE)  # no STOPPED_ETA_GUARD (D-067)
 
 PREMISES_ESTABLISHED = n23.PREMISES_ESTABLISHED
 PREMISES_UNRESOLVED = n23.PREMISES_UNRESOLVED
@@ -89,9 +93,10 @@ P4_ASSUMED = n23.P4_ASSUMED
 
 N_VALUES = (4, 5, 6)  # D-067
 N_MAX = n1.N_MAX  # D-067: n_x, n_y <= 1280, a bound of the domain, not a tolerance
-S_MIN, S_MAX = n1.S_MIN, n1.S_MAX  # the number of half-steps asked for, 1..8 as the other CCCC commands; at most s = 2 is executed
+S_MIN, S_MAX = n23.S_MIN, n23.S_MAX  # D-075.5: K = 1..32; s >= 3 only on the certified path
 S2_GRID_MAX = 32  # D-068: s = 2 only for n_x, n_y <= 32; a bound of the authorization, not a certification of these grids
 D068_NOTE = "N = 4–6: исполнение s ≥ 2 разрешено D-068 (последовательность D-065, 7 C–G)"
+D075_NOTE = "N = 4–6: исполнение s ≥ 3 разрешено D-075 (сертифицированное продолжение, путь cccc_n23)"
 GRID_KEY_N23 = f"n_x, n_y <= {n23.S2_GRID_MAX} (D-065.5)"
 GRID_KEY = f"n_x, n_y <= {S2_GRID_MAX} (D-068)"
 
@@ -143,34 +148,36 @@ def _half_step_2(first: HalfStep, step: HalfStep, a: float, b: float, D: float, 
             step.conditions = {(GRID_KEY if name == GRID_KEY_N23 else name): held for name, held in step.conditions.items()}
 
 
-def _guard_3(second: HalfStep, b: float, n_y: int) -> HalfStep:
-    """``cccc_n23._guard_3`` unchanged: a stop before the QR of X that would open s = 3; nothing of s = 3 is computed."""
-    step = n23._guard_3(second, b, n_y)
-    step.reason = f"{step.reason} [{D068_NOTE}]"
-    return step
-
-
-def _execute(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: int, half_steps: int, physical=None) -> CCCCN46Result:
+def _execute(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: int, half_steps: int, physical=None,
+             certificate: n23.CertificateSettings | None = None) -> CCCCN46Result:
     first = HalfStep(s=1, k=0, direction="Y", n_s=n_y, h_s=b / n_y, N=N)
+    t1 = time.perf_counter()
     try:
         _half_step_1(first, a, b, D, q, n_x, n_y)
     except n23._Stop as stop:
         first.status, first.reason = stop.status, stop.reason
         return CCCCN46Result(stop.status, stop.reason, a, b, D, q, n_x, n_y, N, half_steps, (first,), physical)
+    finally:
+        first.seconds = round(time.perf_counter() - t1, 6)
     if half_steps == 1:
         first.status = COMPLETED_FIXED_HALF_STEPS
         return CCCCN46Result(COMPLETED_FIXED_HALF_STEPS, None, a, b, D, q, n_x, n_y, N, half_steps, (first,), physical)
     second = HalfStep(s=2, k=1, direction="X", n_s=n_x, h_s=a / n_x, N=N, qr_executed=False)
+    t1 = time.perf_counter()
     try:
         _half_step_2(first, second, a, b, D, q, n_x, n_y)
     except n23._Stop as stop:
         second.status, second.reason = stop.status, stop.reason
         return CCCCN46Result(stop.status, stop.reason, a, b, D, q, n_x, n_y, N, half_steps, (first, second), physical)
+    finally:
+        second.seconds = round(time.perf_counter() - t1, 6)
     if half_steps == 2:
         second.status = COMPLETED_FIXED_HALF_STEPS
         return CCCCN46Result(COMPLETED_FIXED_HALF_STEPS, None, a, b, D, q, n_x, n_y, N, half_steps, (first, second), physical)
-    third = _guard_3(second, b, n_y)
-    return CCCCN46Result(third.status, third.reason, a, b, D, q, n_x, n_y, N, half_steps, (first, second, third), physical)
+    steps = [first, second]  # s >= 3: the certified continuation of cccc_n23 unchanged (D-075.6)
+    status, reason, record = n23._continue(steps, a, b, D, q, n_x, n_y, N, half_steps, certificate or n23.CertificateSettings(),
+                                           note=f"[{D075_NOTE}]")
+    return CCCCN46Result(status, reason, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical, sequence_certificate=record)
 
 
 def domain_refusal(a, b, n_x, n_y, N, half_steps) -> str | None:
@@ -178,20 +185,21 @@ def domain_refusal(a, b, n_x, n_y, N, half_steps) -> str | None:
     if not n1._is_integer(N) or N not in N_VALUES:
         return f"N должно быть 4, 5 или 6, получено {N!r}; N = 1 — команда run-cccc-n1, N = 2, 3 — run-cccc-n23"
     if not n1._is_integer(half_steps) or not S_MIN <= half_steps <= S_MAX:
-        return f"число полушагов должно быть целым от {S_MIN} до {S_MAX}, получено {half_steps!r}"
+        return f"число полушагов должно быть целым от {S_MIN} до {S_MAX} (D-075.5), получено {half_steps!r}"
     low = grid_min(int(N))
     for name, value in (("n_x", n_x), ("n_y", n_y)):
         if n1._is_integer(value) and not low <= value <= N_MAX:
             return f"{name} должно быть от {low} (2N + 1 при N = {N}) до {N_MAX}, получено {value!r}"
-    return n1.domain_refusal(a, b, n_x, n_y, half_steps)  # 0,2 <= b/a <= 5; its grid bound 7 is below 2N + 1
+    return n1.domain_refusal(a, b, n_x, n_y, n1.S_MIN)  # 0,2 <= b/a <= 5; its grid bound 7 is below 2N + 1; half-steps checked above
 
 
 def _not_run(status, reason, a, b, D, q, n_x, n_y, N, half_steps, physical=None) -> CCCCN46Result:
     return CCCCN46Result(status, reason, a, b, D, q, n_x, n_y, N, half_steps, (), physical)
 
 
-def run_cccc_n46(a, b, D, q, n_x, n_y, N, half_steps) -> CCCCN46Result:
-    """Plate a x b, stiffness D, load q != 0, clamped on all sides, N = 4, 5 or 6: s = 1; s = 2 under RN-5 and RT-7 (D-068); s >= 3 guarded."""
+def run_cccc_n46(a, b, D, q, n_x, n_y, N, half_steps, certificate: n23.CertificateSettings | None = None) -> CCCCN46Result:
+    """Plate a x b, stiffness D, load q != 0, clamped on all sides, N = 4, 5 or 6: s = 1; s = 2 under RN-5 and RT-7 (D-068); s = 3..K under
+    the certificate of D-075."""
     reason = domain_refusal(a, b, n_x, n_y, N, half_steps)
     if reason is not None:
         return _not_run(NOT_EXECUTED_OUTSIDE_DOMAIN, reason, a, b, D, q, n_x, n_y, N, half_steps)
@@ -203,10 +211,10 @@ def run_cccc_n46(a, b, D, q, n_x, n_y, N, half_steps) -> CCCCN46Result:
     for name, value in (("n_x", n_x), ("n_y", n_y)):
         if not n1._is_integer(value):
             return _not_run(ERROR_INPUT, f"{name} должно быть целым, получено {value!r}", a, b, D, q, n_x, n_y, N, half_steps)
-    return _execute(float(a), float(b), float(D), float(q), int(n_x), int(n_y), int(N), int(half_steps))
+    return _execute(float(a), float(b), float(D), float(q), int(n_x), int(n_y), int(N), int(half_steps), certificate=certificate)
 
 
-def run_cccc_n46_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps) -> CCCCN46Result:
+def run_cccc_n46_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps, certificate: n23.CertificateSettings | None = None) -> CCCCN46Result:
     """The same with the physical input; D = E t^3 / (12 (1 - nu^2)) and the checks of ``validated_rectangle_input``."""
     physical = {"t": t, "E": E, "nu": nu}
     reason = domain_refusal(a, b, n_x, n_y, N, half_steps)
@@ -216,4 +224,5 @@ def run_cccc_n46_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps) -> CCCCN46
         plate, D = validated_rectangle_input(a, b, t, E, nu, q, n_x, n_y)
     except PhysicalInputError as exc:
         return _not_run(ERROR_INPUT, str(exc), a, b, None, q, n_x, n_y, N, half_steps, physical)
-    return _execute(plate.a, plate.b, D, plate.q, plate.n_x, plate.n_y, int(N), int(half_steps), {"t": plate.t, "E": plate.E, "nu": plate.nu})
+    return _execute(plate.a, plate.b, D, plate.q, plate.n_x, plate.n_y, int(N), int(half_steps), {"t": plate.t, "E": plate.E, "nu": plate.nu},
+                    certificate=certificate)

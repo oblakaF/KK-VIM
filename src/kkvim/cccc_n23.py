@@ -12,10 +12,17 @@ follows D-065, 7 (C-G), only for n_x, n_y <= 32 (D-065.5):
     D  QR of V with the normalisation of Policy 3, step 2 over y (G2), the companion G R^T, so that w(1) = (G R^T) G2^T exactly
     E  RT-7 (R7-1...R7-3) on the saved V and G2; failed -> stop after QR, G2 not used
     F  the X-half-step on G2 (roles of x and y exchanged, ВБC-13 p. 1 "symmetrically"): C-3+ with its premises, B-C, the field X G2^T
-    G  half_steps >= 3: stop before the QR that would open s = 3
+    G  half_steps >= 3 (D-075; OP-1, OP-2(a), OP-3): the certified continuation. For each s = 2..K-1, before the QR of V_s that opens s + 1:
+       (1) the binding of the certificate to this run (input record a, b, D, q, n_x, n_y, N, K, P; s and the direction; hashes of G_s, V_s;
+       the chain G_s = QR(V_{s-1}) bit for bit), (2) E-1 and E-2 for s' = 1..s of the exact sequence from T_N, (3) the binary64 guards
+       (finiteness, exact rank of V_s); then the QR, E-3 on the actual G_{s+1} before its use, and the half-step s + 1 as F (C-3+, B-C, no
+       eta guard). The terminal half-step K is certified as well (E-1, E-2 for s' = 1..K). ``kkvim.cccc_sequence_certificate``.
 
 Every stop before s = 2 is STOPPED_RANK_GUARD_UNCERTIFIED (exit 6) with the field of s = 1 as diagnostic, except a proven dependence
-(STOP_BEFORE_QR_S1); it never proves a loss of rank. At s = 2 eta, cond(S), the singular values and the energy are only written: the thresholds
+(STOP_BEFORE_QR_S1); it never proves a loss of rank. At s >= 3 an inequality E-1, E-2 or E-3 that is not established is
+STOPPED_RANK_GUARD_UNCERTIFIED as well; an execution failure of the certificate (invalid start enclosure or binding, P too small, time or
+memory budget, exception) is CERTIFICATE_EXECUTION_FAILURE. In both cases the field of the last completed half-step is diagnostic and
+nothing further is computed; s = 1 and s = 2 are not changed. At s = 2 eta, cond(S), the singular values and the energy are only written: the thresholds
 of s = 1 (100u, 16u, c_f = 10) are not transferred (D-065).
 
 | Component                                      | Specification          | Level        | Decision           | Check        |
@@ -30,7 +37,7 @@ of s = 1 (100u, 16u, c_f = 10) are not transferred (D-065).
 | RN-5 before the QR of V, RT-7 after it         | study 4.6; D-065, 6    | B (project)  | D-065.2, D-065.3   | QA (D-065)   |
 | QR of V, companion G R^T                       | R4 NS 5.4, 5.4.1       | V (numerics) | D-065.4            | QA (D-065)   |
 | X-half-step s = 2 (C-3+, B-C over x)           | ВБC-13 p. 1; Policy 3  | B / V        | D-065.1            | QA (D-065)   |
-| guard of s >= 3                                | D-065, 7 G             | V (numerics) | D-065              | tests        |
+| certified continuation s >= 3 (E-1...E-3)      | REV-1...REV-7, Л-1...Л-3 | B / V      | D-075              | tests; QA    |
 | P_hat (Pi_h^C at w = G V^T)                    | Policy 5               | B (project)  | D-049.1            | B-1          |
 | mode, statuses                                 | Policy 5, 7            | V (numerics) | D-063.2, D-063.4   | B-5          |
 
@@ -47,6 +54,7 @@ Statuses never raise: a refused input is a result with its status and reason, wi
 """
 
 import math
+import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -56,13 +64,15 @@ import scipy.linalg
 
 import kkvim.cccc_n1 as n1
 import kkvim.cccc_n23_certificate as certificate
+import kkvim.cccc_sequence_certificate as seqcert
 from kkvim.physical import PhysicalInputError
 from kkvim.rectangle import validated_rectangle_input
 
 MODE = n1.MODE
 APPLICATION_STATUS = n1.APPLICATION_STATUS
-RANK_GUARD_RULE = ("D-057.1 (вариант В) с исключением D-065: N = 2, 3 — s = 1; s = 2 только при n_x, n_y ≤ 32 после RN-5 до QR и RT-7 после QR; "
-                   "s ≥ 3 — остановка до QR")
+RANK_GUARD_RULE = ("D-057.1 (вариант В) с исключениями D-065 и D-075: N = 2, 3 — s = 1; s = 2 только при n_x, n_y ≤ 32 после RN-5 до QR и RT-7 "
+                   "после QR; s = 3…K ≤ 32 — только по сертификату точной последовательности этого расчёта (привязка, E-1, E-2 до QR, E-3 "
+                   "после QR)")
 RANK_DECISION = "UNRESOLVED (no approved numerical rank criterion; D-049.5, D-049.6)"
 ORIENTATION = "start T_N in x: U_i = sin^2(i pi x / a), i = 1..N (basis A, D-049.3), companion 0 (w(0) = 0); the first half-step solves Y"
 
@@ -76,6 +86,7 @@ UNRESOLVED_C3PLUS_PREMISE = n1.UNRESOLVED_C3PLUS_PREMISE
 PROTECTIVE_STOP_FACTORIZATION = n1.PROTECTIVE_STOP_FACTORIZATION
 STOPPED_ETA_GUARD = n1.STOPPED_ETA_GUARD
 STOP_ZERO_FIELD = n1.STOP_ZERO_FIELD
+CERTIFICATE_EXECUTION_FAILURE = "CERTIFICATE_EXECUTION_FAILURE"  # D-075.3: an execution failure of the certificate, never CERTIFIED
 HALF_STEP_DONE = n1.HALF_STEP_DONE  # the row s = 1 when a row s = 2 follows; never the status of a run
 
 PREMISES_ESTABLISHED = n1.PREMISES_ESTABLISHED
@@ -86,8 +97,9 @@ U = n1.U
 ETA_MAX_C = 100.0 * U  # D-063.3, variant A: the guard of this mode only, not a qualified value
 N_VALUES = (2, 3)  # D-063.2
 N_MIN, N_MAX = n1.N_MIN, n1.N_MAX  # D-063.2: 7 <= n_x, n_y <= 1280, bounds of the domain, not tolerances
-S_MIN, S_MAX = n1.S_MIN, n1.S_MAX  # D-063.2: the number of half-steps asked for; at most s = 2 is executed (D-065)
+S_MIN, S_MAX = n1.S_MIN, seqcert.K_MAX  # D-075.5: K = 1..32 replaces 1..8 of D-063.2; s >= 3 only on the certified path
 S2_GRID_MAX = 32  # D-065.5: s = 2 only for n_x, n_y <= 32; a bound of the development, not a certification of these grids
+CertificateSettings = seqcert.CertificateSettings
 K_EXTRA = n1.K_EXTRA  # k = m + 13 of the bound of C-3+
 SMALLEST_NORMAL = n1.SMALLEST_NORMAL
 DBL_MAX = n1.DBL_MAX
@@ -95,10 +107,11 @@ DBL_MAX = n1.DBL_MAX
 
 @dataclass
 class HalfStep:
-    """The row s = 1, s = 2 (D-065) or s = 3 (the guard only); what it did not reach stays None.
+    """The row of the half-step s; what it did not reach stays None.
 
     At s = 1 G is the start set after QR (x) and V the solved Y factors; at s = 2 G is G2, the solved V of s = 1 after QR (y), and V the
-    solved X factors. The field of a done row is ``field_factors()``: (G, V) at s = 1, (V, G) at s = 2 (axis 0 = x).
+    solved X factors; at s >= 3 (D-075) G is the solved set of s - 1 after QR and V the solved factors of ``direction`` (Y odd, X even). The
+    field of a done row is ``field_factors()``: (G, V) for a Y-row, (V, G) for an X-row (axis 0 = x).
     """
 
     s: int
@@ -144,11 +157,19 @@ class HalfStep:
     rn5: dict | None = None  # s = 2: ``cccc_n23_certificate.rn5_certificate``
     rt7: dict | None = None  # s = 2: ``cccc_n23_certificate.rt7_conditions``
     P_hat_previous_QR: float | None = None  # s = 2: Pi_h^C of w(1) from the transformed arrays (companion, G2); OBSERVATION
-    field_preservation: float | None = None  # s = 2: max|companion G2^T - G V^T| / max|G V^T| of s = 1; OBSERVATION
+    field_preservation: float | None = None  # s >= 2: max|companion G^T - w(s-1)| / max|w(s-1)|; OBSERVATION
+    seconds: float | None = None  # wall time of the binary64 operations of this row (the certificate is timed separately)
+    certificate_row: dict | None = None  # D-075: E-1, E-2 of the exact sequence at this s (certified runs, K >= 3)
+    e3: dict | None = None  # D-075: E-3 on the actual G of this row (s >= 3)
+    e4: dict | None = None  # D-075.4: the field bound of REV-7(a); OBSERVATION
 
     def field_factors(self):
         """(x factor, y factor) of the field of this row."""
-        return (self.G, self.V) if self.s == 1 else (self.V, self.G)
+        return (self.G, self.V) if self.direction == "Y" else (self.V, self.G)
+
+    def previous_factors(self):
+        """(x factor, y factor) of the field of the previous row in the basis of this row's G (the companion), s >= 3."""
+        return (self.G, self.companion) if self.direction == "Y" else (self.companion, self.G)
 
 
 @dataclass(frozen=True)
@@ -170,6 +191,7 @@ class CCCCN23Result:
     mode: str = field(default=MODE)
     application_status: str = field(default=APPLICATION_STATUS)
     rank_guard_rule: str = field(default=RANK_GUARD_RULE)
+    sequence_certificate: dict | None = None  # D-075: the record of the certificate of this run (K >= 3 only)
 
     @property
     def completed(self) -> tuple:
@@ -180,7 +202,7 @@ class CCCCN23Result:
         return len(self.completed)
 
     def factors(self):
-        """(x factor, y factor) of the last completed half-step on the inner nodes, or None: (G, V) at s = 1, (X, G2) at s = 2."""
+        """(x factor, y factor) of the last completed half-step on the inner nodes, or None: (G, V) for Y-rows, (X, G) for X-rows."""
         if not self.completed:
             return None
         return self.completed[-1].field_factors()
@@ -504,7 +526,7 @@ def _solve_given(step: HalfStep, l_g: float, n_g: int, l_s: float, n_s: int, D: 
     step.sigma, step.rho_N, step.kappa_rep = rank_diagnostic(step.G, hf, V, l_s / n_s)
     step.rank_decision = RANK_DECISION
     x, y = step.field_factors()
-    a, b, n_x, n_y = (l_g, l_s, n_g, n_s) if step.s == 1 else (l_s, l_g, n_s, n_g)
+    a, b, n_x, n_y = (l_g, l_s, n_g, n_s) if step.direction == "Y" else (l_s, l_g, n_s, n_g)
     step.P_hat = discrete_energy(x, y, a, b, D, q, n_x, n_y)
     if n_x % 2 == 0 and n_y % 2 == 0:
         step.alpha_centre = float(_field(x, y)[n_x // 2, n_y // 2]) * D / (q * min(a, b) ** 4)
@@ -544,45 +566,175 @@ def _half_step_2(first: HalfStep, step: HalfStep, a: float, b: float, D: float, 
     _solve_given(step, b, n_y, a, n_x, D, q, eta_guard=False)
 
 
-def _guard_3(second: HalfStep, b: float, n_y: int) -> HalfStep:
-    """The half-step s = 3 up to its guard (D-065, 7 G): no QR of X, no assembly, no solve."""
-    N = second.N
-    step = HalfStep(s=3, k=1, direction="Y", n_s=n_y, h_s=b / n_y, N=N, given=second.V, qr_executed=False)
-    step.conditions = {"S-1 (RN-3): N > floor(n_y/2)": N > n_y // 2}  # impossible in the domain; written only
-    if second.V_exact_rank < N:
-        step.status, step.reason = STOP_BEFORE_QR_S1, f"точный ранг решённого набора X {second.V_exact_rank} < N = {N} (D-049.5, п. 2)"
-    else:
-        step.status = STOPPED_RANK_GUARD_UNCERTIFIED
-        step.reason = (f"N = {N}, s = 3: защитная остановка до QR решённого набора X; полушаги s ≥ 3 не разрешены (D-065). N не понижается, "
-                       "регуляризации и рангового допуска нет.")
-    step.rank_decision = RANK_DECISION
+def _guard_3(prev: HalfStep, s_next: int, a: float, b: float, n_x: int, n_y: int, status: str, reason: str) -> HalfStep:
+    """The row s_next >= 3 stopped before the QR of the solved set of ``prev`` (D-075.3): no QR, no assembly, no solve."""
+    direction = "Y" if s_next % 2 else "X"
+    n_s, l_s = (n_y, b) if direction == "Y" else (n_x, a)
+    step = HalfStep(s=s_next, k=s_next // 2, direction=direction, n_s=n_s, h_s=l_s / n_s, N=prev.N, given=prev.V, qr_executed=False)
+    step.status, step.reason, step.rank_decision = status, reason, RANK_DECISION
     return step
 
 
-def _execute(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: int, half_steps: int, physical=None) -> CCCCN23Result:
+def _half_step_next(prev: HalfStep, step: HalfStep, cert, a: float, b: float, D: float, q: float, n_x: int, n_y: int) -> None:
+    """D-075.3 after the gate of ``prev`` passed: the binary64 guards, the QR of V_s, E-3 on the actual G_{s+1} before its use, then the
+    half-step (C-3+, B-C, no eta guard), operation by operation as s = 2 (D-065, 7 D, F) in the direction of ``step``; a stop raises _Stop."""
+    N = step.N
+    l_g, n_g, l_s, n_s = (a, n_x, b, n_y) if step.direction == "Y" else (b, n_y, a, n_x)
+    step.given = prev.V
+    if not np.all(np.isfinite(prev.V)):
+        raise _Stop(ERROR_NONFINITE, f"s = {step.s}: решённый набор полушага {prev.s} не конечен")
+    if prev.V_exact_rank < N:
+        raise _Stop(STOP_BEFORE_QR_S1, f"s = {step.s}: точный ранг решённого набора {prev.V_exact_rank} < N = {N} (D-049.5, п. 2)")
+    step.G, step.R = orthonormalise(prev.V, l_g / n_g)
+    step.qr_executed = True
+    step.R_diag_min_abs = float(np.min(np.abs(np.diag(step.R))))
+    singular = np.linalg.svd(step.R, compute_uv=False)
+    step.cond_A_before_QR = float((singular[0] / singular[-1]) ** 2) if singular[-1] > 0 else math.inf
+    step.companion = prev.G @ step.R.T
+    step.exact_rank_G = exact_rank(step.G)
+    if not np.all(np.diag(step.R) != 0.0) or step.exact_rank_G < N:
+        raise _Stop(PROTECTIVE_STOP_FACTORIZATION, f"s = {step.s}, после QR: min|diag R| = {step.R_diag_min_abs!r}, точный ранг G = {step.exact_rank_G}")
+    step.e3 = _certificate_call(cert.e3_after_qr, step.s, step.G)
+    if not step.e3["E3"]:
+        raise _Stop(STOPPED_RANK_GUARD_UNCERTIFIED, f"s = {step.s}: E-3 не установлено на фактическом Ĝ после QR (верхняя граница sin θ: "
+                    f"{step.e3['sin_theta_upper']}); Ĝ не используется. N не понижается, регуляризации нет (D-075.3)")
+    with np.errstate(all="ignore"):
+        w_prev = _field(*prev.field_factors())
+        step.field_preservation = float(np.max(np.abs(_field(*step.previous_factors()) - w_prev)) / np.max(np.abs(w_prev)))
+    step.P_hat_previous_QR = discrete_energy(*step.previous_factors(), a, b, D, q, n_x, n_y)
+    _solve_given(step, l_g, n_g, l_s, n_s, D, q, eta_guard=False)
+
+
+def _attach(cert, steps) -> None:
+    """The rows of the certificate written into the rows of the run (E-1, E-2 by s; the E-4 observation)."""
+    for row in cert.seq.rows:
+        if row["s"] <= len(steps):
+            steps[row["s"] - 1].certificate_row = row
+    for t, e4 in cert.e4.items():
+        if t <= len(steps):
+            steps[t - 1].e4 = e4
+
+
+def _certificate_call(call, *args):
+    """A call of the certificate; an unexpected exception is an execution failure of the certificate (D-075.3), never a verdict."""
+    try:
+        return call(*args)
+    except (seqcert.CertificateFailure, KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise seqcert.CertificateFailure(seqcert.EXCEPTION, f"{type(exc).__name__}: {exc}") from exc
+
+
+def _continue(steps: list, a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: int, half_steps: int,
+              settings: seqcert.CertificateSettings, note: str = "", make_certificate=None):
+    """D-075.3: the half-steps s = 3..K after a done s = 2, each opened only through the certificate of THIS run; the terminal K certified.
+
+    Returns (status, reason, record of the certificate); ``steps`` is extended in place. ``make_certificate`` replaces the constructor of
+    ``SequenceCertificate`` in the tests only.
+    """
+    record = seqcert.run_record(a, b, D, q, n_x, n_y, N, half_steps, settings.bits)
+    t0 = time.perf_counter()
+    cert = None
+
+    def finish(status, reason, outcome, failure=None):
+        body = cert.summary() if cert is not None else {"run_record": record, "settings": seqcert.asdict(settings), "rows": []}
+        if cert is not None:
+            cert.failure = failure
+            body["failure"] = failure
+            _attach(cert, steps)
+        reason = f"{reason} {note}".strip() if reason else None
+        body.update(outcome=outcome, failure=failure, status=status, reason=reason,
+                    timing={"binary64_s_rows_3_to_K": round(sum(st.seconds or 0.0 for st in steps[2:]), 6),
+                            "certificate_s": round(cert.budget.elapsed(), 3) if cert is not None else None,
+                            "continuation_wall_s": round(time.perf_counter() - t0, 3)})
+        return status, reason, body
+
+    def failed(exc, row):
+        reason = (f"отказ исполнения сертификата ({exc.kind}): {exc.reason}. Поле последнего завершённого полушага — только диагностика; "
+                  "продолжения нет; повтор с другими P или лимитами — новый расчёт (D-075.3)")
+        if row is not None:
+            row.status, row.reason = CERTIFICATE_EXECUTION_FAILURE, reason
+        return finish(CERTIFICATE_EXECUTION_FAILURE, reason, "EXECUTION_FAILURE", {"kind": exc.kind, "reason": exc.reason})
+
+    try:
+        cert = _certificate_call(make_certificate or seqcert.SequenceCertificate, record, settings, orthonormalise, start_set)
+    except seqcert.CertificateFailure as exc:
+        steps.append(_guard_3(steps[-1], 3, a, b, n_x, n_y, CERTIFICATE_EXECUTION_FAILURE, None))
+        return failed(exc, steps[-1])
+    for s in range(2, half_steps):
+        prev = steps[-1]
+        try:
+            gate = _certificate_call(cert.gate_before_qr, s, steps, record)
+        except seqcert.CertificateFailure as exc:
+            steps.append(_guard_3(prev, s + 1, a, b, n_x, n_y, CERTIFICATE_EXECUTION_FAILURE, None))
+            return failed(exc, steps[-1])
+        if not gate["passed"]:
+            row = gate["row"]
+            reason = (f"N = {N}, s = {s + 1}: защитная остановка до QR решённого набора полушага {s}: {row['verdict']} при s′ = {row['s']} "
+                      f"({row.get('reason')}). Невыполненный достаточный сертификат не доказывает потери ранга; N не понижается, "
+                      "регуляризации и рангового допуска нет (D-075.3)")
+            steps.append(_guard_3(prev, s + 1, a, b, n_x, n_y, STOPPED_RANK_GUARD_UNCERTIFIED, f"{reason} {note}".strip()))
+            return finish(STOPPED_RANK_GUARD_UNCERTIFIED, reason, row["verdict"])
+        direction = "Y" if (s + 1) % 2 else "X"
+        n_s, l_s = (n_y, b) if direction == "Y" else (n_x, a)
+        step = HalfStep(s=s + 1, k=(s + 1) // 2, direction=direction, n_s=n_s, h_s=l_s / n_s, N=N, qr_executed=False)
+        step.rank_decision = RANK_DECISION
+        steps.append(step)
+        t1 = time.perf_counter()
+        try:
+            _half_step_next(prev, step, cert, a, b, D, q, n_x, n_y)
+        except _Stop as stop:
+            step.seconds = round(time.perf_counter() - t1 - ((step.e3 or {}).get("seconds") or 0.0), 6)
+            step.status, step.reason = stop.status, f"{stop.reason} {note}".strip()
+            outcome = seqcert.E3_NOT_ESTABLISHED if step.e3 is not None and not step.e3["E3"] else "BINARY64_GUARD"
+            return finish(stop.status, stop.reason, outcome)
+        except seqcert.CertificateFailure as exc:
+            return failed(exc, step)
+        step.seconds = round(time.perf_counter() - t1 - ((step.e3 or {}).get("seconds") or 0.0), 6)
+    try:
+        gate = _certificate_call(cert.certify_terminal, half_steps, steps, record)
+    except seqcert.CertificateFailure as exc:
+        return failed(exc, steps[-1])
+    if not gate["passed"]:
+        row = gate["row"]
+        reason = (f"N = {N}: конечный полушаг K = {half_steps} выполнен, но сертификат не установлен: {row['verdict']} при s′ = {row['s']} "
+                  f"({row.get('reason')}). Поле — только диагностика; отказ не доказывает потери ранга (D-075.3)")
+        steps[-1].status, steps[-1].reason = STOPPED_RANK_GUARD_UNCERTIFIED, f"{reason} {note}".strip()
+        return finish(STOPPED_RANK_GUARD_UNCERTIFIED, reason, row["verdict"])
+    steps[-1].status = COMPLETED_FIXED_HALF_STEPS
+    return finish(COMPLETED_FIXED_HALF_STEPS, None, seqcert.CERTIFIED)
+
+
+def _execute(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: int, half_steps: int, physical=None,
+             certificate: seqcert.CertificateSettings | None = None) -> CCCCN23Result:
     first = HalfStep(s=1, k=0, direction="Y", n_s=n_y, h_s=b / n_y, N=N)
     steps = [first]
+    t1 = time.perf_counter()
     try:
         _half_step_1(first, a, b, D, q, n_x, n_y)
     except _Stop as stop:
         first.status, first.reason = stop.status, stop.reason
         return CCCCN23Result(stop.status, stop.reason, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical)
+    finally:
+        first.seconds = round(time.perf_counter() - t1, 6)
     if half_steps == 1:
         first.status = COMPLETED_FIXED_HALF_STEPS
         return CCCCN23Result(COMPLETED_FIXED_HALF_STEPS, None, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical)
     second = HalfStep(s=2, k=1, direction="X", n_s=n_x, h_s=a / n_x, N=N, qr_executed=False)
     steps.append(second)
+    t1 = time.perf_counter()
     try:
         _half_step_2(first, second, a, b, D, q, n_x, n_y)
     except _Stop as stop:
         second.status, second.reason = stop.status, stop.reason
         return CCCCN23Result(stop.status, stop.reason, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical)
+    finally:
+        second.seconds = round(time.perf_counter() - t1, 6)
     if half_steps == 2:
         second.status = COMPLETED_FIXED_HALF_STEPS
         return CCCCN23Result(COMPLETED_FIXED_HALF_STEPS, None, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical)
-    third = _guard_3(second, b, n_y)
-    steps.append(third)
-    return CCCCN23Result(third.status, third.reason, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical)
+    status, reason, record = _continue(steps, a, b, D, q, n_x, n_y, N, half_steps, certificate or seqcert.CertificateSettings())
+    return CCCCN23Result(status, reason, a, b, D, q, n_x, n_y, N, half_steps, tuple(steps), physical, sequence_certificate=record)
 
 
 # --- refusals and the two entries ------------------------------------------------------------------------------------------------
@@ -592,16 +744,18 @@ def domain_refusal(a, b, n_x, n_y, N, half_steps) -> str | None:
     if not n1._is_integer(N) or N not in N_VALUES:
         return (f"N должно быть 2 или 3, получено {N!r}: эта команда принимает только N = 2, 3; N = 1 — команда run-cccc-n1 (D-061); "
                 "N = 4, 5, 6 — отдельная исследовательская команда run-cccc-n46: полушаг s = 1 (D-067), s = 2 только при n_x, n_y ≤ 32 после "
-                "RN-5 и RT-7 (D-068)")
-    return n1.domain_refusal(a, b, n_x, n_y, half_steps)
+                "RN-5 и RT-7 (D-068), s ≥ 3 по сертификату (D-075)")
+    if not n1._is_integer(half_steps) or not S_MIN <= half_steps <= S_MAX:
+        return f"число полушагов должно быть целым от {S_MIN} до {S_MAX} (D-075.5), получено {half_steps!r}"
+    return n1.domain_refusal(a, b, n_x, n_y, n1.S_MIN)  # the grid 7..1280 and 0,2 <= b/a <= 5; the half-steps are checked above
 
 
 def _not_run(status, reason, a, b, D, q, n_x, n_y, N, half_steps, physical=None) -> CCCCN23Result:
     return CCCCN23Result(status, reason, a, b, D, q, n_x, n_y, N, half_steps, (), physical)
 
 
-def run_cccc_n23(a, b, D, q, n_x, n_y, N, half_steps) -> CCCCN23Result:
-    """Plate a x b, stiffness D, load q != 0, clamped on all sides, N = 2 or 3: s = 1; s = 2 under D-065; s >= 3 only up to its guard."""
+def run_cccc_n23(a, b, D, q, n_x, n_y, N, half_steps, certificate: seqcert.CertificateSettings | None = None) -> CCCCN23Result:
+    """Plate a x b, stiffness D, load q != 0, clamped on all sides, N = 2 or 3: s = 1; s = 2 under D-065; s = 3..K <= 32 under D-075."""
     reason = domain_refusal(a, b, n_x, n_y, N, half_steps)
     if reason is not None:
         return _not_run(NOT_EXECUTED_OUTSIDE_DOMAIN, reason, a, b, D, q, n_x, n_y, N, half_steps)
@@ -613,10 +767,10 @@ def run_cccc_n23(a, b, D, q, n_x, n_y, N, half_steps) -> CCCCN23Result:
     for name, value in (("n_x", n_x), ("n_y", n_y)):
         if not n1._is_integer(value):
             return _not_run(ERROR_INPUT, f"{name} должно быть целым, получено {value!r}", a, b, D, q, n_x, n_y, N, half_steps)
-    return _execute(float(a), float(b), float(D), float(q), int(n_x), int(n_y), int(N), int(half_steps))
+    return _execute(float(a), float(b), float(D), float(q), int(n_x), int(n_y), int(N), int(half_steps), certificate=certificate)
 
 
-def run_cccc_n23_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps) -> CCCCN23Result:
+def run_cccc_n23_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps, certificate: seqcert.CertificateSettings | None = None) -> CCCCN23Result:
     """The same with the physical input; D = E t^3 / (12 (1 - nu^2)) and the checks of ``validated_rectangle_input``."""
     physical = {"t": t, "E": E, "nu": nu}
     reason = domain_refusal(a, b, n_x, n_y, N, half_steps)
@@ -626,4 +780,5 @@ def run_cccc_n23_physical(a, b, t, E, nu, q, n_x, n_y, N, half_steps) -> CCCCN23
         plate, D = validated_rectangle_input(a, b, t, E, nu, q, n_x, n_y)
     except PhysicalInputError as exc:
         return _not_run(ERROR_INPUT, str(exc), a, b, None, q, n_x, n_y, N, half_steps, physical)
-    return _execute(plate.a, plate.b, D, plate.q, plate.n_x, plate.n_y, int(N), int(half_steps), {"t": plate.t, "E": plate.E, "nu": plate.nu})
+    return _execute(plate.a, plate.b, D, plate.q, plate.n_x, plate.n_y, int(N), int(half_steps), {"t": plate.t, "E": plate.E, "nu": plate.nu},
+                    certificate=certificate)

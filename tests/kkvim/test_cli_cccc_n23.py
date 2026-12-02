@@ -126,11 +126,11 @@ def test_the_factors_restore_the_half_step_bit_for_bit(tmp_path, N):
 
 
 def test_the_history_is_the_record_of_the_solver_bit_for_bit(tmp_path):
-    assert cli.main(command(tmp_path, half_steps=3)) == 6
+    assert cli.main(command(tmp_path, half_steps=3)) == 0  # D-075: s = 3 through the certificate of this run
     result = direct(half_steps=3)
     rows = table(tmp_path / "history.csv")
     assert [row["s"] for row in rows] == ["1", "2", "3"] and [row["direction"] for row in rows] == ["Y", "X", "Y"]
-    assert [row["status"] for row in rows] == [cn.HALF_STEP_DONE, cn.HALF_STEP_DONE, cn.STOPPED_RANK_GUARD_UNCERTIFIED]
+    assert [row["status"] for row in rows] == [cn.HALF_STEP_DONE, cn.HALF_STEP_DONE, cn.COMPLETED_FIXED_HALF_STEPS]
     for row, step in zip(rows[:2], result.steps[:2], strict=True):
         for name in ("cond_A_before_QR", "cond_A_after_QR", "R_diag_min_abs", "cond_S", "min_eig_DM", "eta", "rho_N", "kappa_rep", "P_hat"):
             assert float(row[name]) == getattr(step, name), (step.s, name)
@@ -142,15 +142,17 @@ def test_the_history_is_the_record_of_the_solver_bit_for_bit(tmp_path):
     assert rows[0]["exact_rank_T"] == "3" and rows[0]["rn5_verdict"] == "" and rows[0]["rt7_tau"] == ""
     assert rows[1]["rn5_verdict"] == "RN5_CERTIFIED" and float(rows[1]["rn5_eps"]) == float(second.rn5["eps"]) and rows[1]["rt7_passed"] == "true"
     assert float(rows[1]["rt7_tau"]) == float(second.rt7["tau"]) and float(rows[1]["P_hat_previous_QR"]) == second.P_hat_previous_QR
-    assert rows[1]["qr_executed"] == "true" and rows[2]["qr_executed"] == "false" and rows[2]["eta"] == "" and rows[2]["A_diag"] == ""
+    assert rows[1]["qr_executed"] == "true" and rows[2]["qr_executed"] == "true" and float(rows[2]["eta"]) == result.steps[2].eta
+    assert [row["cert_verdict"] for row in rows] == ["CERTIFIED"] * 3 and rows[2]["e3_passed"] == "true" and rows[1]["e3_passed"] == ""
+    assert rows[2]["cert_Delta"] == result.steps[2].certificate_row["Delta"] and rows[0]["cert_P_bits"] == "2000"
 
 
 def test_the_record_of_the_run(earlier):
     d = document(earlier)
-    assert d["schema"] == "kkvim.cli.cccc_n23/2" and d["mode"] == "FIXED_HALF_STEPS_RESEARCH"
+    assert d["schema"] == "kkvim.cli.cccc_n23/3" and d["mode"] == "FIXED_HALF_STEPS_RESEARCH"
     assert d["application_status"] == "RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED" and d["status"] == cn.COMPLETED_FIXED_HALF_STEPS
     assert d["rank_guard_rule"] == cn.RANK_GUARD_RULE and "D-065" in d["rank_guard_rule"] and d["half_steps_completed"] == 1
-    assert d["model"]["boundary"] == "CCCC" and d["model"]["N"] == 3 and d["model"]["decision"] == "D-063, D-065" and d["model"]["orientation"] == cn.ORIENTATION
+    assert d["model"]["boundary"] == "CCCC" and d["model"]["N"] == 3 and d["model"]["decision"] == "D-063, D-065, D-075" and d["model"]["orientation"] == cn.ORIENTATION
     assert d["input"]["N"] == 3 and d["input"]["n_x"] == 16 and d["D"]["value"] == direct().D
     assert d["numerical_policy"]["eta_max_C"]["value"] == 100 * 2.0**-53
     assert d["rank"]["decision"] == cn.RANK_DECISION and d["rank"]["V_exact_rank"] == 3 and d["rank"]["half_step_2"] is None
@@ -215,9 +217,20 @@ def test_two_half_steps_write_the_field_of_s2_bit_for_bit(tmp_path, N):
     assert [row["s"] for row in history] == ["1", "2"] and [row["status"] for row in history] == [cn.HALF_STEP_DONE, cn.COMPLETED_FIXED_HALF_STEPS]
 
 
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
+
+
 @pytest.mark.parametrize("N", [2, 3])
 @pytest.mark.parametrize("half_steps", [3, 8])
-def test_s3_is_a_protective_stop_with_the_field_of_s2_as_diagnostic(tmp_path, N, half_steps):
+def test_s3_is_a_protective_stop_with_the_field_of_s2_as_diagnostic(tmp_path, monkeypatch, N, half_steps):
+    refuse_the_gate(monkeypatch)  # D-075.3: the certificate of this run not established -> stop before the QR of s = 3
     assert cli.main(command(tmp_path, N=N, half_steps=half_steps)) == 6
     assert names(tmp_path) == ["factors.csv", "field_diagnostic.csv", "history.csv", "result.json"]
     d = document(tmp_path)
@@ -250,10 +263,12 @@ def test_a_failed_certificate_writes_only_s1_as_diagnostic(tmp_path, monkeypatch
 
 def test_every_status_has_its_exit_code_and_note():
     statuses = {cn.COMPLETED_FIXED_HALF_STEPS, cn.STOPPED_RANK_GUARD_UNCERTIFIED, cn.STOP_BEFORE_QR_S1, cn.NOT_EXECUTED_OUTSIDE_DOMAIN, cn.ERROR_INPUT,
-                cn.ERROR_NONFINITE, cn.UNRESOLVED_C3PLUS_PREMISE, cn.PROTECTIVE_STOP_FACTORIZATION, cn.STOPPED_ETA_GUARD, cn.STOP_ZERO_FIELD}
+                cn.ERROR_NONFINITE, cn.UNRESOLVED_C3PLUS_PREMISE, cn.PROTECTIVE_STOP_FACTORIZATION, cn.STOPPED_ETA_GUARD, cn.STOP_ZERO_FIELD,
+                cn.CERTIFICATE_EXECUTION_FAILURE}
     assert set(cli_cccc_n23.EXIT_CODES) == statuses == set(cli_cccc_n23.STATUS_NOTES)
     assert {cli_cccc_n23.EXIT_CODES[s] for s in statuses - {cn.COMPLETED_FIXED_HALF_STEPS, cn.NOT_EXECUTED_OUTSIDE_DOMAIN, cn.ERROR_INPUT,
-                                                              cn.ERROR_NONFINITE}} == {6}
+                                                              cn.ERROR_NONFINITE, cn.CERTIFICATE_EXECUTION_FAILURE}} == {6}
+    assert cli_cccc_n23.EXIT_CODES[cn.CERTIFICATE_EXECUTION_FAILURE] == 7  # an execution failure, distinct from a protective stop
     assert cli_cccc_n23.EXIT_CODES[cn.NOT_EXECUTED_OUTSIDE_DOMAIN] == 2 and cli_cccc_n23.EXIT_CODES[cn.ERROR_INPUT] == 3
 
 
@@ -293,7 +308,8 @@ def test_overwriting_only_with_the_option(earlier, monkeypatch, capsys):
     assert snapshot(earlier) == before and "--overwrite" in capsys.readouterr().err
 
 
-def test_a_stop_at_s3_replaces_a_research_field_by_a_diagnostic_one(earlier):
+def test_a_stop_at_s3_replaces_a_research_field_by_a_diagnostic_one(earlier, monkeypatch):
+    refuse_the_gate(monkeypatch)
     assert cli.main(command(earlier, "--overwrite", half_steps=3)) == 6
     assert names(earlier) == ["factors.csv", "field_diagnostic.csv", "history.csv", "other.txt", "result.json"]
 
@@ -319,7 +335,7 @@ def test_an_interrupted_replacement_restores_the_earlier_set(earlier, monkeypatc
 
 
 def test_ctrl_c_during_the_calculation_is_exit_130(earlier, monkeypatch, capsys):
-    def interrupt(*args):
+    def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cn, "run_cccc_n23_physical", interrupt)

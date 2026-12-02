@@ -5,8 +5,8 @@
 The command calls ``kkvim.cccc_n46.run_cccc_n46_physical`` and writes what it returns; it computes no quantity of the method. Every result is
 RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED. --half-steps 1: s = 1 on the whole domain of D-067 (grids up to 1280). --half-steps 2: s = 2,
 the X-half-step, only for n_x, n_y <= 32 and only after the RN-5 certificate before the QR of the solved set and RT-7 after it (D-068);
-otherwise a stop before s = 2 (STOPPED_RANK_GUARD_UNCERTIFIED) with the field of s = 1 as diagnostic. --half-steps 3...8: after s = 2 a
-stop before the QR that would open s = 3, the field of s = 2 diagnostic.
+otherwise a stop before s = 2 (STOPPED_RANK_GUARD_UNCERTIFIED) with the field of s = 1 as diagnostic. --half-steps 3...32 (D-075): s = 3..K
+only through the certificate of the exact sequence of this run (``kkvim.cli_cccc_n23``: the same arguments, record and exit codes).
 
 Files: result.json (with the RN-5 and RT-7 records); history.csv (one row per half-step reached); factors.csv (T, R, G, A, B, C, C_L, E, F, V
 and, at s = 2, the companion, with repr); field_research.csv when all half-steps asked for are done, field_diagnostic.csv after a stop; no
@@ -19,8 +19,9 @@ guarantees and limits of that mechanism; two runs saving into one folder at the 
 input, an ERROR_* run or a run without the half-step s = 1 does not touch earlier results: the status and the reason go to stderr. If the folder
 has no earlier results, such a run writes its result.json.
 
-Exit codes: 0 - the half-steps asked for (1 or 2) done (not convergence); 2 - outside the domain, nothing computed; 3 - ERROR_*; 4, 5 - as in
-``kkvim.cli``; 6 - a guard or a protective stop, the rank guards of s = 2 and s = 3 included; 130 - interrupted by the user.
+Exit codes: 0 - the half-steps asked for done (not convergence); 2 - outside the domain, nothing computed; 3 - ERROR_*; 4, 5 - as in
+``kkvim.cli``; 6 - a guard or a protective stop, the rank guards of s = 2 and E-1...E-3 of s >= 3 included; 7 - an execution failure of the
+certificate of s >= 3; 130 - interrupted by the user.
 """
 
 import json
@@ -32,7 +33,17 @@ import numpy as np
 import kkvim.cccc_n46 as cn
 from kkvim import cli
 from kkvim.cli_cccc_n23 import (
+    EXIT_CERTIFICATE_FAILURE,
     FACTOR_ROLES,
+    RUN_OUTCOMES,
+    SEQUENCE_COLUMNS,
+    add_certificate_arguments,
+    certificate_document,
+    certificate_settings,
+    continuation_record,
+    say_certificate,
+    sequence_columns,
+    timing_document,
     MATRIX_UNITS,
     NOT_A_NODE,
     _certificate_columns,
@@ -53,21 +64,27 @@ from kkvim.cli_ssss import (
     software_provenance,
 )
 
-SCHEMA = "kkvim.cli.cccc_n46/2"
+SCHEMA = "kkvim.cli.cccc_n46/3"
 EXIT_PROTECTIVE_STOP = 6
 EXIT_CODES = {
     cn.COMPLETED_FIXED_HALF_STEPS: cli.EXIT_CONVERGED, cn.STOPPED_RANK_GUARD_UNCERTIFIED: EXIT_PROTECTIVE_STOP, cn.STOP_BEFORE_QR_S1: EXIT_PROTECTIVE_STOP,
     cn.NOT_EXECUTED_OUTSIDE_DOMAIN: cli.EXIT_USAGE, cn.ERROR_INPUT: cli.EXIT_SOLVER_ERROR, cn.ERROR_NONFINITE: cli.EXIT_SOLVER_ERROR,
     cn.UNRESOLVED_C3PLUS_PREMISE: EXIT_PROTECTIVE_STOP, cn.PROTECTIVE_STOP_FACTORIZATION: EXIT_PROTECTIVE_STOP, cn.STOP_ZERO_FIELD: EXIT_PROTECTIVE_STOP,
+    cn.CERTIFICATE_EXECUTION_FAILURE: EXIT_CERTIFICATE_FAILURE,
 }
 KEEPS_EARLIER = (cn.ERROR_INPUT, cn.ERROR_NONFINITE, cn.NOT_EXECUTED_OUTSIDE_DOMAIN)  # these, and any run without s = 1, replace no earlier file
 
 STATUS_NOTES = {
-    cn.COMPLETED_FIXED_HALF_STEPS: "Выполнены запрошенные фиксированные исследовательские полушаги (s = 1 или s = 1, 2), защиты не сработали. "
-                                   "Это не сходимость, не точность поля, не полный ранг и не квалификация.",
-    cn.STOPPED_RANK_GUARD_UNCERTIFIED: "Защитная остановка до QR, открывающего следующий полушаг (s = 2: сетка больше 32 или RN-5 не выполнен; "
-                                       "после QR — RT-7 не выполнен, G2 не используется; s = 3 не разрешён) (D-068). Поле последнего "
-                                       "выполненного полушага — только диагностика. Невыполненный достаточный сертификат не доказывает потери ранга.",
+    cn.COMPLETED_FIXED_HALF_STEPS: "Выполнены запрошенные фиксированные исследовательские полушаги, защиты не сработали; при K ≥ 3 сертификат "
+                                   "точной последовательности этого расчёта установлен для s = 1…K (D-075). Это не сходимость, не точность поля "
+                                   "и не квалификация.",
+    cn.STOPPED_RANK_GUARD_UNCERTIFIED: "Защитная остановка (s = 2: сетка больше 32 или RN-5 не выполнен, после QR — RT-7 не выполнен, G2 не "
+                                       "используется (D-068); s ≥ 3: E-1 или E-2 не установлены до QR, E-3 — после QR, или не сертифицирован "
+                                       "конечный полушаг (D-075)). Поле последнего выполненного полушага — только диагностика. Невыполненный "
+                                       "достаточный сертификат не доказывает потери ранга.",
+    cn.CERTIFICATE_EXECUTION_FAILURE: "Отказ исполнения сертификата s ≥ 3 (D-075.3): недействительная оболочка старта или привязка, недостаточная "
+                                      "точность P, исчерпание времени или памяти, исключение. Не CERTIFIED и не вывод о ранге; продолжения нет. "
+                                      "Поле последнего выполненного полушага — только диагностика.",
     cn.STOP_BEFORE_QR_S1: "Доказанная зависимость набора (точный ранг меньше N) до QR (D-049.5, п. 2). Поле s = 1, если есть, — только диагностика.",
     cn.NOT_EXECUTED_OUTSIDE_DOMAIN: "Расчёт не выполнялся: ввод вне области D-067 / D-068. Значений решения нет.",
     cn.ERROR_INPUT: "Расчёт не выполнялся: недопустимый ввод. Значений решения нет.",
@@ -80,7 +97,7 @@ STATUS_NOTES = {
 LIMITS = (
     ("Линейная изотропная однородная пластина Кирхгофа–Лява, CCCC, q = const ≠ 0, N = 4, 5 или 6 фиксировано, 0,2 ≤ b/a ≤ 5, "
      "2N + 1 ≤ n_x, n_y ≤ 1280; полушаг s = 1 (D-067); полушаг s = 2 только при n_x, n_y ≤ 32 после сертификатов RN-5 и RT-7 этого расчёта "
-     "(D-068); s ≥ 3 не исполняется."),
+     "(D-068); s = 3…32 только по сертификату точной последовательности этого расчёта при n_x, n_y ≤ 32 (D-075)."),
     ("RN-5 доказывает только rank w_h⁽¹⁾ = N точной дискретной последовательности для этого расчёта; RT-7 — только евклидову трансверсальность "
      "span G2 к точному подпространству по y (sin θ_max ≤ √τ + t < 1). Ни точности поля s = 2, ни обусловленности, ни ранга w⁽²⁾, ни сходимости, "
      "ни свойств s ≥ 3 они не устанавливают. RN-5 и RT-7 — выводы проекта (уровень Б), не авторов КК-МВИ; для N = 4–6 разрешены D-068."),
@@ -123,7 +140,8 @@ HISTORY_COLUMNS = (
     ("rn5_sigma_low", "", "s = 2: σ_N(ŵ₁,w) ≥ это значение, округлено для записи"), ("rn5_margin", "", "s = 2: σ_low/ε, строго > 1 при RN5_CERTIFIED"),
     ("rt7_passed", "", "s = 2: R7-1, R7-2 и R7-3 выполнены"), ("rt7_t", "", "s = 2: t = ε/σ_low"), ("rt7_tau", "", "s = 2: τ, точно; округлено для записи"),
     ("rt7_sin_theta_upper", "", "s = 2: верхняя граница √τ + t"), ("P_hat_previous_QR", "N·m", "s = 2: Π_h^C поля s = 1 по преобразованным массивам"),
-    ("field_preservation", "", "s = 2: max|G Rᵀ G2ᵀ − G Vᵀ| / max|G Vᵀ|; наблюдение"), ("reason", "", "причина остановки"),
+    ("field_preservation", "", "s ≥ 2: max|поле в новом базисе − поле предыдущего полушага| / max|…|; наблюдение"),
+    *SEQUENCE_COLUMNS, ("reason", "", "причина остановки"),
 )
 
 
@@ -132,7 +150,8 @@ def add_parser(commands) -> None:
         "run-cccc-n46", help="расчёт CCCC, N = 4, 5 или 6, полушаги s = 1 и s = 2; только исследование (D-067, D-068)",
         description="CCCC, q = const, N = 4, 5 или 6, режим FIXED_HALF_STEPS_RESEARCH (D-067, D-068). Полушаг s = 1 на всей области D-067 "
                     f"(сетки до {cn.N_MAX}); s = 2 (X-полушаг) только при n_x, n_y ≤ {cn.S2_GRID_MAX} после сертификатов RN-5 и RT-7; s ≥ 3 — "
-                    "защитная остановка до QR. Результат всегда RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED. Единицы СИ.",
+                    "только по сертификату точной последовательности этого расчёта (D-075). Результат всегда RESEARCH_ONLY / PROVISIONAL / "
+                    "NOT_QUALIFIED. Единицы СИ.",
     )
     run.add_argument("--N", type=int, required=True, metavar="{4,5,6}", help="число членов, 4, 5 или 6; N = 1 — run-cccc-n1, N = 2, 3 — run-cccc-n23")
     for name, unit, text in (("a", "m", "сторона вдоль x"), ("b", "m", "сторона вдоль y"), ("t", "m", "толщина"), ("E", "Pa", "модуль упругости"),
@@ -141,7 +160,9 @@ def add_parser(commands) -> None:
     run.add_argument("--nx", type=int, required=True, metavar="N", help=f"интервалов сетки по x, 2N + 1…{cn.N_MAX}")
     run.add_argument("--ny", type=int, required=True, metavar="N", help=f"интервалов сетки по y, 2N + 1…{cn.N_MAX}")
     run.add_argument("--half-steps", type=int, required=True, metavar="S",
-                     help=f"{cn.S_MIN}…{cn.S_MAX}; s = 2 только при n_x, n_y ≤ {cn.S2_GRID_MAX} после RN-5 и RT-7, при S ≥ 3 — остановка до QR s = 3")
+                     help=f"{cn.S_MIN}…{cn.S_MAX}; s = 2 только при n_x, n_y ≤ {cn.S2_GRID_MAX} после RN-5 и RT-7; s ≥ 3 — только по "
+                          "сертификату этого расчёта (D-075)")
+    add_certificate_arguments(run)
     run.add_argument("--out", type=Path, required=True, metavar="DIR", help="папка результатов (создаётся)")
     run.add_argument("--overwrite", action="store_true", help="разрешить замену файлов результатов, уже имеющихся в папке; отказ и ошибка их не меняют")
 
@@ -161,7 +182,7 @@ def _history_csv(result: cn.CCCCN46Result) -> str:
             A_diag=None if step.A is None else _joined(np.diag(step.A)), B_diag=None if step.B is None else _joined(np.diag(step.B)),
             C_diag=None if step.C is None else _joined(np.diag(step.C)), F=_joined(step.F), A_norm_inf=_norm(step.A), B_norm_inf=_norm(step.B),
             C_norm_inf=_norm(step.C), C_L_norm_inf=_norm(step.C_L), E_norm_inf=_norm(step.E),
-            alpha_note=None if centre_is_node or not step.done else NOT_A_NODE, **_certificate_columns(step),
+            alpha_note=None if centre_is_node or not step.done else NOT_A_NODE, **_certificate_columns(step), **sequence_columns(step),
             **dict(zip(SIGMA_COLUMNS, sigma, strict=False)),
         )
         rows.append([values[name] for name in header])
@@ -180,8 +201,9 @@ def _rank_record(result: cn.CCCCN46Result) -> dict | None:
                 "дискретного решения (D-067)",
         "full_rank_of_exact_discrete_sequence": "UNRESOLVED",
         "half_step_2": None if len(result.steps) < 2 else {**_second_record(result.steps[1]), "authorization": "D-068"},
-        "half_step_3": None if len(result.steps) < 3 else {"status": result.steps[2].status, "qr_executed": False,
+        "half_step_3": None if len(result.steps) < 3 else {"status": result.steps[2].status, "qr_executed": bool(result.steps[2].qr_executed),
                                                             "conditions": result.steps[2].conditions, "reason": result.steps[2].reason},
+        "continuation": continuation_record(result),
     }
 
 
@@ -208,7 +230,9 @@ def result_texts(args, argv, result: cn.CCCCN46Result) -> dict:
                   "discretization": "проект, уровень Б (D-049.1, D-050; операции полушага s = 1 ПОЛИТИКИ-23, разд. 2–3, распространены на N = 4–6 "
                                     "решением D-067; полушаг s = 2 по D-065, 7 C–F распространён на N = 4–6 решением D-068); авторам КК-МВИ "
                                     "не приписывается",
-                  "decision": cn.DECISION},
+                  "continuation": "s ≥ 3: QR решённого набора только после привязки, E-1 и E-2; E-3 после QR; конечный полушаг "
+                                  "сертифицирован (D-075, путь cccc_n23)",
+                  "decision": f"{cn.DECISION}, D-075"},
         "input": {**{name: {"value": cli._number(getattr(args, name)), "unit": unit} for name, unit in cli.INPUT_UNITS},
                   "N": args.N, "n_x": args.nx, "n_y": args.ny, "half_steps": args.half_steps},
         "D": None if result.D is None else {"value": cli._number(result.D), "unit": "N·m"},
@@ -218,12 +242,15 @@ def result_texts(args, argv, result: cn.CCCCN46Result) -> dict:
                              "Q4 — IN_PROGRESS, R5 — IN_PROGRESS; D1_START = BLOCKED",
         "rank_guard_rule": result.rank_guard_rule,
         "status": result.status,
+        "run_outcome": RUN_OUTCOMES[EXIT_CODES[result.status]],
         "status_note": STATUS_NOTES[result.status],
         "reason": result.reason,
         "half_steps_requested": args.half_steps,
         "half_steps_completed": result.half_steps_completed,
         "half_steps_executable": (f"s = 1 (D-067, сетки до {cn.N_MAX}); s = 2 при n_x, n_y ≤ {cn.S2_GRID_MAX} после RN-5 и RT-7 (D-068); "
-                                  "s ≥ 3 — нет"),
+                                  f"s = 3…{cn.S_MAX} только по сертификату этого расчёта (D-075)"),
+        "sequence_certificate": certificate_document(result),
+        "timing": timing_document(result),
         "fixed_half_steps_only": "выполнены только фиксированные исследовательские полушаги; это не сходимость",
         "numerical_policy": {
             "eta": {"value": None if last is None else cli._number(last.eta), "half_step": None if last is None else last.s,
@@ -233,7 +260,7 @@ def result_texts(args, argv, result: cn.CCCCN46Result) -> dict:
             "recorded_only": "η, TS-1, cond(S), cond(A) до и после QR, σ_i, ρ̂_N, κ_rep, точный ранг сохранённых множителей; на s = 2 также энергия",
             "certificates_s2": "RN-5 и RT-7 — строгие неравенства в точной арифметике без допусков (D-065, 5, 6; для N = 4–6 — D-068)",
             "safeguards": ("неконечные значения; доказанная зависимость; предпосылки C-3⁺; факторизация; сетка ≤ 32, RN-5 до QR и RT-7 после QR "
-                           "перед s = 2; остановка до QR s = 3 (D-067, D-068)"),
+                           "перед s = 2 (D-067, D-068); при s ≥ 3 — привязка, E-1, E-2 до QR, E-3 после QR, конечный полушаг (D-075)"),
         },
         "rank": _rank_record(result),
         "premises_c3plus": _premises_record(result),
@@ -244,7 +271,8 @@ def result_texts(args, argv, result: cn.CCCCN46Result) -> dict:
             "columns": [{"name": name, "unit": unit, "meaning": meaning} for name, unit, meaning in HISTORY_COLUMNS], "units_note": MATRIX_UNITS,
         },
         "factors": None if not result.steps else {"file": cli.FACTORS, "roles": list(FACTOR_ROLES),
-                                                  "note": "матрицы полушагов s = 1 и s = 2 поэлементно; значения через repr; при s = 2 G — это G2, V — это X"},
+                                                  "note": "матрицы всех выполненных полушагов поэлементно; значения через repr; G — заданный набор "
+                                                          "после QR, V — решённые множители направления direction"},
     }
     texts[cli.RESULT] = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     return texts
@@ -265,7 +293,8 @@ def main(args, argv) -> int:
         cli._say(sys.stderr, f"Расчёт не выполнен: не удалось создать папку результатов {args.out}: {exc}")
         return cli.EXIT_OUTPUT_ERROR
     try:
-        result = cn.run_cccc_n46_physical(args.a, args.b, args.t, args.E, args.nu, args.q, args.nx, args.ny, args.N, args.half_steps)
+        result = cn.run_cccc_n46_physical(args.a, args.b, args.t, args.E, args.nu, args.q, args.nx, args.ny, args.N, args.half_steps,
+                                          certificate=certificate_settings(args))
         texts = result_texts(args, argv, result)
     except KeyboardInterrupt:
         return _interrupted(args.out)
@@ -306,7 +335,7 @@ def _summary(args, result: cn.CCCCN46Result, texts: dict, paths: dict) -> None:
     document = json.loads(texts[cli.RESULT])
     stream = sys.stderr if result.status != cn.COMPLETED_FIXED_HALF_STEPS else sys.stdout
     cli._say(stream, f"CCCC, N = {args.N}, {result.mode}: {result.application_status}")
-    cli._say(stream, f"Статус: {result.status}; выполнено полушагов {result.half_steps_completed} (исполняются не более s = 2), запрошено {args.half_steps}")
+    cli._say(stream, f"Статус: {result.status} ({document['run_outcome']}); выполнено полушагов {result.half_steps_completed}, запрошено {args.half_steps}")
     cli._say(stream, document["status_note"])
     if result.reason:
         cli._say(stream, f"Причина: {result.reason}")
@@ -322,6 +351,7 @@ def _summary(args, result: cn.CCCCN46Result, texts: dict, paths: dict) -> None:
         second = result.steps[1]
         cli._say(stream, f"RN-5: {second.rn5['verdict']}; QR решённого набора: {'выполнен' if second.qr_executed else 'не выполнен'}"
                          + (f"; RT-7: {'выполнен' if second.rt7['passed'] else 'не выполнен'}" if second.rt7 else ""))
+    say_certificate(stream, document)
     diagnostic = document["provenance"]["git_diagnostic"]
     if diagnostic:
         cli._say(stream, f"Версия: {diagnostic}")
