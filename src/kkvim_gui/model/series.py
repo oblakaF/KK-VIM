@@ -14,7 +14,7 @@ KK-VIM run at its own q (``RunRecord.outcome``); nothing is scaled, interpolated
   D2 computed in its own process at that q for the same plate and grid. A point is on the D2 curve only if that D2
   answered with a centre value; a failed, cancelled or not started D2 stays in the table with its state and reason.
   Timings of both methods are kept per point (one execution each: observations, never a ranking).
-- VIM-1, VIM-2, VIM-3 (GUI-VIM-CYCLES-123-01): per point the completed full cycles k = 1, 2, 3 of that point's own run,
+- Цикл 1, Цикл 2, Цикл 3 (GUI-VIM-CYCLES-123-01): per point the completed full cycles k = 1, 2, 3 of that point's own run,
   read from its stored half-step history (``backend.vim_cycles``), with the reference of that point (Navier at its q for
   SSSS, its D2 for CCCC). A cycle the run did not complete, or of a run that did not end as requested, is not drawn.
 """
@@ -66,7 +66,7 @@ class SeriesPoint:
         return self.d2_w_m is not None
 
     def cycle(self, k):
-        """The VIM-k state of this point's run (vim_cycles.CycleValue), or None without a run result."""
+        """The Цикл k state of this point's run (vim_cycles.CycleValue), or None without a run result."""
         return None if self.cycles is None else self.cycles.cycles[k - 1]
 
 
@@ -99,7 +99,7 @@ class SeriesData:
         return [p for p in self.points if p.on_d2_curve]
 
     def cycle_included(self, k):
-        """Points whose run's VIM-k state is drawn (completed cycle of a run that ended as requested)."""
+        """Points whose run's Цикл k state is drawn (completed cycle of a run that ended as requested)."""
         return [p for p in self.points if p.cycle(k) is not None and p.cycle(k).on_graph]
 
     @property

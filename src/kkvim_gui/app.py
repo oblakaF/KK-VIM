@@ -87,6 +87,8 @@ class GuiApplication:
         self.main_window.vkRequested.connect(self.open_vk)  # R10 / R12 (D-073, D-074): the separate large-deflection windows
         self.vk_windows = {}
         self.vk_workspace = {m: (None if protocol_dir is None else Path(protocol_dir) / m.lower()) for m in ("R10", "R12")}
+        self.main_window.femRequested.connect(self.open_fem)  # the independent FEM (Morley) window
+        self.fem_window = None
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -98,6 +100,8 @@ class GuiApplication:
         runs = self.main_window.runs
         series_id = getattr(run, "series_id", None)
         series = None if series_id is None else runs.get_series(series_id)
+        if series is not None and getattr(series, "kind", "load") == "approximations":
+            return None  # a comparison mixes N: never a load series of one run (its window is «Сравнение приближений VIM-N»)
         return None if series is None or series.active else series_data(series, runs)
 
     def open_analysis(self):
@@ -124,6 +128,10 @@ class GuiApplication:
 
         if nonlinear_package.is_package(folder):  # R11 (D-071): its own analysis window, never the linear one
             return self.open_nonlinear_package(folder)
+        from kkvim_gui.backend import fem_job
+
+        if fem_job.is_package(folder):  # a saved live FEM result: its own window (values read from the files)
+            return self.open_fem_package(folder)
         from kkvim_gui.backend import vk_package
 
         if vk_package.is_package(folder):  # R10 / R12 (D-073, D-074): their own analysis window, never the linear one
@@ -135,6 +143,39 @@ class GuiApplication:
             return None
         record = saved_run.saved_record(outcome, folder)
         return self._show(AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
+
+    def open_fem(self):
+        """«Независимый МКЭ (Морли)…»: the FEM-only input-and-run window (linear Kirchhoff-Love, SSSS and CCCC)."""
+        from kkvim_gui.main_window.fem_view import FemRunWindow
+
+        if self.fem_window is None:
+            self.fem_window = FemRunWindow(self.session)
+            self.fem_window.resultRequested.connect(self.open_fem_result)
+            self.fem_window.settingsRequested.connect(lambda: self.open_settings(self.fem_window))
+            self.fem_window.helpRequested.connect(self.help.open_search)
+            self.help.install(self.fem_window)
+        self.fem_window.show()
+        self.fem_window.raise_()
+        self.fem_window.activateWindow()
+        return self.fem_window
+
+    def open_fem_result(self, record):
+        """The window of one FEM record (computed in this session or read from a package)."""
+        from kkvim_gui.analysis.fem_view import FemResultWindow
+
+        return self._show(FemResultWindow(self.session, record))
+
+    def open_fem_package(self, folder):
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.backend import fem_job
+
+        try:
+            record = fem_job.load_package(folder)
+        except (fem_job.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Пакет МКЭ не открыт", f"Папка не открыта как пакет МКЭ: {exc}")
+            return None
+        return self.open_fem_result(record)
 
     def open_shear(self):
         """«Теории пластин (R8/R9)…»: the input-and-run window of Kirchhoff / Uflyand–Mindlin / Reddy (D-072)."""
@@ -255,6 +296,11 @@ class GuiApplication:
         series = runs.get_series(series_id)
         if series is None or series.active:
             return None
+        if getattr(series, "kind", "load") == "approximations":  # GUI-VIM-N16-COMPARISON-01
+            from kkvim_gui.analysis.approximations import ApproximationWindow
+            from kkvim_gui.model.approximations import approximation_data
+
+            return self._show(ApproximationWindow(self.session, approximation_data(series, runs)))
         # the curves chosen for this series in «Результаты и сравнение» (its own snapshot): display only
         return self._show(SeriesWindow(self.session, series_data(series, runs), display=display_of(series.snapshot)))
 
@@ -270,6 +316,8 @@ class GuiApplication:
     def _show(self, window):
         if hasattr(window, "runRequested"):
             window.runRequested.connect(self.open_run)
+        if hasattr(window, "femRequested"):  # the comparison window: a live FEM record to its own window
+            window.femRequested.connect(self.open_fem_result)
         window.settingsRequested.connect(lambda: self.open_settings(window))
         window.helpRequested.connect(self.help.open_search)
         self.help.install(window)
@@ -448,7 +496,7 @@ class SmokeTest:
         window.grab().save(str(self.folder / "screen_series.png"))
         kx, ky, nx, ny = window.tab.figure.curves()
         dx, dy = window.tab.figure.d2_curve()
-        cycle_curves = {f"VIM-{k}": dict(zip(("q_kPa", "w_mm"), window.tab.figure.cycle_curve(k), strict=True))
+        cycle_curves = {f"cycle_{k}": dict(zip(("q_kPa", "w_mm"), window.tab.figure.cycle_curve(k), strict=True))
                         for k in window.tab.figure.cycle_items}
         paths = window.tab.save(self.folder)
         data = series_data(series, main.runs)
@@ -657,7 +705,7 @@ class SmokeTest:
         self.report["report_source_unchanged"] = manifest["source_data"]["unchanged"]
 
     def _cycles(self, window):
-        """Open «Циклы VIM-1–3» as a user would: screenshots with every state and with VIM-2 hidden, the shown table."""
+        """Open «Циклы 1–3» as a user would: screenshots with every state and with Цикл 2 hidden, the shown table."""
         tab = window.cycles
         window.tabs.setCurrentWidget(tab)
         QApplication.processEvents()

@@ -109,7 +109,7 @@ class ShearRunWindow(QMainWindow):
         self.n_y.setSingleStep(2)
         form.addRow("n_x (чётное)", self.n_x)
         form.addRow("n_y (чётное)", self.n_y)
-        form.addRow("N (2–3 — режим research)", self.N)
+        form.addRow("Приближение VIM-N: N — число членов (N = 2–3 только в режиме research, D-072; VIM-4…6 недоступны)", self.N)
         self.mode = QComboBox()
         self.mode.addItem("standard", "standard")
         self.mode.addItem("research (N = 2–3)", "research")

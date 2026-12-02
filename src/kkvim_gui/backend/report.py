@@ -21,7 +21,7 @@ files) and ``timing`` (every timer of both methods with its definition); report.
 (D2)» and «Время вычислений». A D2 that did not run is stated with its reason and writes no file. D2 is a calculation
 executed for this run, never stored benchmark data; comparison.csv names the source of every row.
 
-VIM-1, VIM-2, VIM-3 (GUI-VIM-CYCLES-123-01; ``cycles``: ``backend.vim_cycles.CycleTable``): ``vim_cycles.csv`` and, when
+Цикл 1, Цикл 2, Цикл 3 (GUI-VIM-CYCLES-123-01; ``cycles``: ``backend.vim_cycles.CycleTable``): ``vim_cycles.csv`` and, when
 drawn, ``vim_cycles.png`` (centre deflection after the completed full cycles k = 1, 2, 3 of this run, from its stored
 half-step history, next to its reference); for a run of a finished load series (``series``) also
 ``load_series_vim_cycles.csv`` and ``load_series.png``; report.html sections 6в and 6г; the manifest gets ``vim_cycles``
@@ -288,14 +288,14 @@ def _cycle_cells(c) -> list:
     return [_e(c.label), str(c.k), str(c.s),
             "—" if c.w_m is None else f"{mm(c.w_m)} <span class=x>({_exact(c.w_m)} m)</span>",
             mm(c.ref_w_m), mm(c.delta_w_m), "—" if c.delta_pct is None else f"{_num(c.delta_pct)} %",
-            "да" if c.on_graph else "нет", _e(c.reason or ("неполный цикл: только Y¹; не VIM-1" if c.k == 0 else ""))]
+            "да" if c.on_graph else "нет", _e(c.reason or ("неполный цикл: только Y¹; не Цикл 1" if c.k == 0 else ""))]
 
 
 def _cycles_section(cycles, files) -> str:
-    """6в: VIM-1 … VIM-3 of this run (GUI-VIM-CYCLES-123-01): the table and the graph of the same records."""
+    """6в: Цикл 1 … Цикл 3 of this run (GUI-VIM-CYCLES-123-01): the table and the graph of the same records."""
     if cycles is None:
         return ""
-    title = "<h2>6в. Полные циклы одного расчёта КК-ВИМ: VIM-1, VIM-2, VIM-3</h2>"
+    title = "<h2>6в. Полные циклы одного расчёта КК-ВИМ: Цикл 1, Цикл 2, Цикл 3</h2>"
     ref = vim_cycles.REFERENCE_TITLE.get(cycles.reference, "—")
     info = [("Обозначения", _e(vim_cycles.OWNER_NOTE)), ("Статус решателя", f"<b>{_e(cycles.solver_status)}</b>"),
             ("Выполнено", _e(cycles.termination)), ("Остановка", _e(cycles.stop_text)),
@@ -308,17 +308,17 @@ def _cycles_section(cycles, files) -> str:
                                              "Δw / w_эт.", "На графике", "Примечание"))
     body = "\n".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in _cycle_cells(c)) + "</tr>"
                      for c in (cycles.partial, *cycles.cycles))
-    image = (f"<figure><img src=\"{_e(files['vim_cycles_png'])}\" alt=\"VIM-1–3\"><figcaption>Прогиб в центре после "
+    image = (f"<figure><img src=\"{_e(files['vim_cycles_png'])}\" alt=\"Циклы 1–3\"><figcaption>Прогиб в центре после "
              "завершённых полных циклов k (s = 2k) и эталон; те же записи, что в таблице</figcaption></figure>"
-             if "vim_cycles_png" in files else "<p>График не построен: нет ни одного состояния VIM-k, показываемого как "
+             if "vim_cycles_png" in files else "<p>График не построен: нет ни одного состояния Цикл k, показываемого как "
                                                "результат (причины — в таблице).</p>")
     return (f"{title}<table>{_rows(info)}</table>\n<table class=\"h\"><tr>{head}</tr>\n{body}</table>\n{image}\n"
-            "<p class=x>Наличие VIM-3 — не сходимость; разности знаковые, порога согласия нет; более поздний цикл не "
+            "<p class=x>Наличие Цикла 3 — не сходимость; разности знаковые, порога согласия нет; более поздний цикл не "
             "объявляется более точным.</p>")
 
 
 def _series_section(series, files) -> str:
-    """6г: the finished load series of this run, VIM-1 … VIM-3 at every q (each from its own run) and the reference."""
+    """6г: the finished load series of this run, Цикл 1 … Цикл 3 at every q (each from its own run) and the reference."""
     if series is None:
         return ""
     head = "".join(f"<th>{h}</th>" for h in ("q", "Расчёт", "Статус решателя", "w итог КК-ВИМ", *(
@@ -337,10 +337,10 @@ def _series_section(series, files) -> str:
         cells += ["—" if ref is None else f"{_num(ref * 1000.0)} mm", _e("; ".join(notes) or p.reason or "")]
         lines.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     image = (f"<figure><img src=\"{_e(files['load_series_png'])}\" alt=\"load-deflection\"><figcaption>Нагрузка — прогиб: "
-             "КК-ВИМ (итог), VIM-1, VIM-2, VIM-3 и эталон при каждом q</figcaption></figure>"
+             "КК-ВИМ (итог), Цикл 1, Цикл 2, Цикл 3 и эталон при каждом q</figcaption></figure>"
              if "load_series_png" in files else "")
-    return (f"<h2>6г. Нагрузка — прогиб (серия {series.series_id}): VIM-1–3 и эталон</h2>"
-            f"<p>Каждое q — отдельный расчёт; VIM-k при каждом q — из истории полушагов расчёта этой точки, не пересчёт "
+    return (f"<h2>6г. Нагрузка — прогиб (серия {series.series_id}): Циклы 1–3 и эталон</h2>"
+            f"<p>Каждое q — отдельный расчёт; Цикл k при каждом q — из истории полушагов расчёта этой точки, не пересчёт "
             f"по нагрузке. Файл: <code>{_e(files.get('load_series_vim_cycles', '—'))}</code></p>"
             f"<table class=\"h\"><tr>{head}</tr>\n{''.join(lines)}</table>\n{image}")
 

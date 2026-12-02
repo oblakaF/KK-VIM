@@ -14,7 +14,7 @@ figures carry the session-wide "Графики RU | EN" switch.
 - «МКР D2» (``analysis.d2_tab``): only for a CCCC run with «МКР — двумерный (D2)» chosen: the D2 solution computed for
   the run's own inputs in a separate process (``RunRecord.d2``), sections next to KK-VIM, node values and the timings of
   both methods; when D2 did not run the tab states why. D2 is also a row of «Сравнение с эталоном».
-- «Циклы VIM-1–3» (``analysis.cycles_tab``, GUI-VIM-CYCLES-123-01): the centre deflection after the completed full
+- «Циклы 1–3» (``analysis.cycles_tab``, GUI-VIM-CYCLES-123-01): the centre deflection after the completed full
   cycles k = 1, 2, 3 of this run (s = 2, 4, 6; owner's display labels, not methods and not N) from its stored half-step
   history, next to the run's reference (Navier for SSSS, D2 for CCCC); rebuilt when a pending reference arrives.
 - «Нагрузка — прогиб» (``analysis.series``): only for a run of a finished load series.

@@ -38,7 +38,7 @@ from kkvim_gui.backend import nonlinear_package as npk
 from kkvim_gui.widgets.common import Card, Note, fit_to_screen, label
 
 TITLE = "КК-ВИМ — физическая нелинейность (R11)"
-BANNER = ("Исследовательский режим R11 (D-071): CCCC, N = 1, модель ILY-INC-EXP (деформационная теория Ильюшина, μ = ½, c_J = 4/3, "
+BANNER = ("Исследовательский режим R11 (D-071): CCCC, приближение VIM-1 (N = 1; N ≥ 2 не реализуется), модель ILY-INC-EXP (деформационная теория Ильюшина, μ = ½, c_J = 4/3, "
           "закон σᵢ = σ_s(1 − exp(−eᵢ/e_s))), МППУ → КК-МВИ, монотонное нагружение. Результат всегда RESEARCH / NOT_QUALIFIED. "
           "Пустые поля численной политики: τ_out, ρ_max, n_max, s_max — предложенные рецензией числа (PROPOSED, не утверждены); "
           "остальные — NOT_SET (величина записывается, критерий не применяется).")

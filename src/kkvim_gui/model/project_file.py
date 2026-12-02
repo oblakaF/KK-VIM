@@ -9,6 +9,11 @@ A project is a UTF-8 JSON document::
      "run_config": to_config(setup) — the parsed RunConfig (numbers with their SI units as entered), or null while
                    the form has errors}
 
+Schema version 2 (GUI-VIM-N16-COMPARISON-01) adds "setup.comparison" — the comparison of approximations VIM-N (on/off,
+the selected N and the explicit route budgets of ``SetupState``). A setup whose comparison choices are all at their
+defaults is written exactly as before (version 1, no "comparison"), so older files and older programs are unaffected;
+both versions are read (version 1: the comparison choices take their defaults).
+
 - The entered texts and units are kept unchanged (GUI_DESIGN.md, 11.1-11.2): opening a project gives exactly the
   SetupState that was saved, hence the same RunRequest (``to_request``) and series requests (``to_series_requests``).
 - No results: a project never holds fields, histories or reference values (those are the run packages of
@@ -38,7 +43,8 @@ from kkvim_gui.model.setup_state import (DISPLAY_KEYS, FIELDS, LOAD_MODES, THEOR
                                          to_config)
 
 FORMAT = "kkvim-project"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SCHEMA_VERSIONS = (1, 2)  # read; 1 is written while the comparison choices are at their defaults
 SUFFIX = ".kkv"
 MAX_BYTES = 1_000_000  # a project is a few kilobytes; a larger file is not a project
 MAX_TEXT = 4000  # characters of one entered value
@@ -46,6 +52,8 @@ TOP_KEYS = ("format", "schema_version", "project", "setup", "run_config")
 PROJECT_KEYS = ("name", "created", "modified", "program_version")
 SETUP_KEYS = ("texts", "units", "supports", "theory", "N", "r4_mode", "transform", "strict", "ssss_research",
               "cccc_half_steps", "load_mode", "with_d2", "display")
+COMPARISON_KEYS = ("compare", "approximations", "cmp_r4_mode", "cmp_r4_half_steps", "cmp_ssss_research", "cmp_r46_half_steps",
+                   "cmp_cccc_s1", "cmp_cccc_s26", "cmp_fem", "cmp_fem_mesh")
 UNIT_KEYS = tuple(key for key, spec in FIELDS.items() if spec.units)
 
 
@@ -71,7 +79,18 @@ def setup_document(state):
         "transform": state.transform, "strict": state.strict, "ssss_research": state.ssss_research,
         "cccc_half_steps": state.cccc_half_steps, "load_mode": state.load_mode, "with_d2": state.with_d2,
         "display": [key for key in DISPLAY_KEYS if key in state.display],
+        **({"comparison": comparison_document(state)} if comparison_used(state) else {}),
     }
+
+
+def comparison_document(state):
+    return {key: (sorted(getattr(state, key)) if key == "approximations" else getattr(state, key)) for key in COMPARISON_KEYS}
+
+
+def comparison_used(state):
+    """True if a comparison choice differs from its default (then the file is version 2)."""
+    default = SetupState()
+    return any(getattr(state, key) != getattr(default, key) for key in COMPARISON_KEYS)
 
 
 def _plain(value):
@@ -84,7 +103,7 @@ def dumps(state, name, created=None, now=None):
     stamp = (now or datetime.now(timezone.utc).astimezone()).isoformat(timespec="seconds")
     document = {
         "format": FORMAT,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": 2 if comparison_used(state) else 1,
         "project": {"name": name, "created": created or stamp, "modified": stamp,
                     "program_version": program_version()},
         "setup": setup_document(state),
@@ -169,9 +188,35 @@ def _display(value):
     return frozenset(keys)
 
 
-def _state(setup):
+def _comparison(value):
+    """The comparison choices of "setup.comparison" (schema version 2), every value checked."""
+    from kkvim_gui.backend.request import CCCC_HALF_STEPS
+    from kkvim_gui.model.setup_state import CMP_R46_DEFAULT
+
+    c = _object(value, "setup.comparison", COMPARISON_KEYS)
+    approx = c["approximations"]
+    if not isinstance(approx, list) or len(set(map(repr, approx))) != len(approx):
+        raise ProjectError("«setup.comparison.approximations»: ожидается список разных N.")
+    for n in approx:
+        _one_of(_integer(n, "setup.comparison.approximations"), "setup.comparison.approximations", tuple(N_AVAILABLE))
+    out = {"compare": _flag(c["compare"], "setup.comparison.compare"), "approximations": frozenset(approx),
+           "cmp_r4_mode": _one_of(c["cmp_r4_mode"], "setup.comparison.cmp_r4_mode", R4_MODES),
+           "cmp_ssss_research": _flag(c["cmp_ssss_research"], "setup.comparison.cmp_ssss_research"),
+           "cmp_cccc_s1": _one_of(_integer(c["cmp_cccc_s1"], "setup.comparison.cmp_cccc_s1"), "setup.comparison.cmp_cccc_s1",
+                                  CCCC_HALF_STEPS["cccc_n1"]),
+           "cmp_cccc_s26": _one_of(_integer(c["cmp_cccc_s26"], "setup.comparison.cmp_cccc_s26"), "setup.comparison.cmp_cccc_s26",
+                                   CCCC_HALF_STEPS["cccc_n23"])}
+    out["cmp_fem"] = _flag(c["cmp_fem"], "setup.comparison.cmp_fem")
+    out["cmp_fem_mesh"] = _one_of(_integer(c["cmp_fem_mesh"], "setup.comparison.cmp_fem_mesh"), "setup.comparison.cmp_fem_mesh",
+                                 tuple(range(2, 257)))
+    for key, top in (("cmp_r4_half_steps", 100), ("cmp_r46_half_steps", CMP_R46_DEFAULT)):
+        out[key] = _one_of(_integer(c[key], f"setup.comparison.{key}"), f"setup.comparison.{key}", tuple(range(1, top + 1)))
+    return out
+
+
+def _state(setup, version=1):
     """SetupState of the "setup" entry, with every value and every rule of the form checked."""
-    _object(setup, "setup", SETUP_KEYS)
+    _object(setup, "setup", SETUP_KEYS + (("comparison",) if version >= 2 else ()))
     texts = _object(setup["texts"], "setup.texts", tuple(FIELDS))
     for key in FIELDS:
         _string(texts[key], f"setup.texts.{key}")
@@ -192,6 +237,7 @@ def _state(setup):
         load_mode=_one_of(setup["load_mode"], "setup.load_mode", LOAD_MODES),
         with_d2=_flag(setup["with_d2"], "setup.with_d2"),
         display=_display(setup["display"]),
+        **(_comparison(setup["comparison"]) if version >= 2 else {}),
     )
     # The rules of the form: a research choice belongs to its own route only and is reset with N and the supports
     # (D-048.5, D-056.7), so a file with a research choice for another route was not saved by the program.
@@ -225,12 +271,12 @@ def loads(text):
     version = document.get("schema_version")
     if isinstance(version, bool) or not isinstance(version, int):
         raise ProjectError("Нет номера версии схемы проекта (schema_version).")
-    if version != SCHEMA_VERSION:
-        raise ProjectError(f"Версия схемы проекта {version} не поддерживается; эта программа читает версию "
-                           f"{SCHEMA_VERSION}.")
+    if version not in SCHEMA_VERSIONS:
+        raise ProjectError(f"Версия схемы проекта {version} не поддерживается; эта программа читает версии "
+                           f"{', '.join(map(str, SCHEMA_VERSIONS))}.")
     _object(document, "файл", TOP_KEYS)
     meta = _object(document["project"], "project", PROJECT_KEYS)
-    state = _state(document["setup"])
+    state = _state(document["setup"], version)
     if _plain(to_config(state)) != document["run_config"]:
         raise ProjectError("Несогласованный файл: «run_config» не соответствует введённым значениям «setup».")
     return Project(state=state, name=_string(meta["name"], "project.name", 255),

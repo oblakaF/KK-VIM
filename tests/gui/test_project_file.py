@@ -59,7 +59,8 @@ def save_and_open(tmp_path, state, name="p"):
 
 
 def test_schema_covers_every_setup_field():
-    assert project_file.SETUP_KEYS == tuple(f.name for f in fields(SetupState))
+    # version 1 keys plus the comparison choices of version 2 ("setup.comparison"): every field of the form is saved
+    assert project_file.SETUP_KEYS + project_file.COMPARISON_KEYS == tuple(f.name for f in fields(SetupState))
 
 
 @pytest.mark.parametrize("name", sorted(CONFIGS))
@@ -146,7 +147,7 @@ DEFECTS = {
     "list": ("[]", "не является проектом"),
     "other_format": (edited(_set(["format"], "other")), "не является проектом"),
     "no_schema": (edited(_drop(["schema_version"])), "schema_version"),
-    "schema_2": (edited(_set(["schema_version"], 2)), "Версия схемы проекта 2 не поддерживается"),
+    "schema_3": (edited(_set(["schema_version"], 3)), "Версия схемы проекта 3 не поддерживается"),  # 1 and 2 are read
     "schema_text": (edited(_set(["schema_version"], "1")), "schema_version"),
     "schema_bool": (edited(_set(["schema_version"], True)), "schema_version"),
     "duplicate_key": ('{"format": "kkvim-project", "format": "kkvim-project"}', "Ключ повторяется"),
