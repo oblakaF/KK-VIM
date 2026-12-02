@@ -33,6 +33,16 @@ FORBIDDEN = (
     ("kkvim", "kkvim_d2_worker"),
     ("kkvim_reference", "kkvim_d2_worker"),
     ("kkvim_navier_worker", "kkvim_d2_worker"),
+    # the SSSS full-discrete worker (KK-VIM-LIVE-LINEAR-COMPARISON-01): kkvim_reference only, like D2
+    ("kkvim_gui", "kkvim_ssss_fd_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim"),
+    ("kkvim_ssss_fd_worker", "kkvim_gui"),
+    ("kkvim_ssss_fd_worker", "kkvim_d2_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim_navier_worker"),
+    ("kkvim", "kkvim_ssss_fd_worker"),
+    ("kkvim_reference", "kkvim_ssss_fd_worker"),
+    ("kkvim_d2_worker", "kkvim_ssss_fd_worker"),
+    ("kkvim_navier_worker", "kkvim_ssss_fd_worker"),
 )
 
 

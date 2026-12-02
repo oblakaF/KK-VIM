@@ -1078,7 +1078,10 @@ def type_case(model, case):
         model.set_choice(cccc_half_steps=int(case["half_steps"]))
         if "d2" in case:
             model.set_choice(with_d2=bool(case["d2"]))
-    elif "half_steps" in case:
+    else:
+        if "fd" in case:  # SSSS: the full discrete solution of Pi_h (KK-VIM-LIVE-LINEAR-COMPARISON-01)
+            model.set_choice(with_fd_ssss=bool(case["fd"]))
+    if case["supports"] != "CCCC" and "half_steps" in case:
         model.set_text("half_steps", str(case["half_steps"]))
         if int(case["N"]) >= 4:
             model.set_choice(ssss_research=bool(case.get("ssss_research", False)))

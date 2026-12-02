@@ -105,12 +105,18 @@ CCCC_TOOLTIP = ("CCCC — исследовательские режимы: N = 1
                 "Результат никогда не квалифицирован")
 CCCC_PREVIEW_TEXT = "CCCC — недоступно в этой версии"
 D2_TEXT = "МКР — двумерный (D2): рассчитать для тех же входных данных"
+D2_TEXT_SSSS = "МКР — двумерный SSSS (полная дискретная задача Π_h): рассчитать для тех же входных данных"
+D2_TOOLTIP_SSSS = ("Точное решение той же дискретной задачи SSSS, что решает КК-ВИМ (функционал Π_h, R4_NUMERICAL_SPEC 2.1), в "
+                   "отдельном процессе после КК-ВИМ, для тех же a, b, h, E, ν, q и той же сетки; в серии — при каждом q. "
+                   "КК-ВИМ − МКР SSSS — ошибка приближения конечного N; МКР SSSS − Навье — сеточная погрешность. Это не схема "
+                   "D2 (CCCC) и не повышает научный статус КК-ВИМ")
 D2_TOOLTIP = ("Независимая реализация той же дискретной задачи CCCC (13-точечная схема, D-049.1, D-049.8) в отдельном "
               "процессе после КК-ВИМ, для тех же a, b, h, E, ν, q и той же сетки; в серии — при каждом q. Совпадение с D2 "
               "не проверяет сеточную погрешность и не повышает научный статус КК-ВИМ")
 INDEPENDENT_TITLE = "Независимый расчёт для сравнения"
-SSSS_INDEPENDENT = ("SSSS: эталон Навье рассчитывается автоматически для тех же входных данных. МКР D2 — схема "
-                    "жёсткой заделки; для SSSS не применяется.")
+SSSS_INDEPENDENT = ("SSSS: эталон Навье рассчитывается автоматически для тех же входных данных (континуальное решение). МКР D2 "
+                    "— схема жёсткой заделки, для SSSS не применяется; флажок выше для SSSS считает полную дискретную задачу Π_h "
+                    "SSSS (по умолчанию выключен).")
 N_TEXT = {n: str(n) for n in N_VALUES}  # the list shows N only; the status of the route is a separate line
 THEORIES = (
     ("Кирхгоф–Ляв", True),
@@ -664,7 +670,8 @@ class SetupView(QWidget):
         self.strict.toggled.connect(lambda on: self.model.set_choice(strict=on))
         self.research.toggled.connect(self._on_research)
         self.ssss_research.toggled.connect(lambda on: self.model.set_choice(ssss_research=on))
-        self.d2.toggled.connect(lambda on: self.model.set_choice(with_d2=on))
+        self.d2.toggled.connect(lambda on: self.model.set_choice(
+            **({"with_fd_ssss": on} if self.model.state.supports == "SSSS" else {"with_d2": on})))
         self.cccc_half_steps.currentIndexChanged.connect(self._on_cccc_steps)
         self.research_rule.currentIndexChanged.connect(self._on_research_rule)
         self.transform.currentIndexChanged.connect(
@@ -751,11 +758,14 @@ class SetupView(QWidget):
             self.load_mode.set_current(st.load_mode)
         self.support_text.setText(SUPPORT_TEXT[st.supports])
         self.cccc_warning.setVisible(st.supports == "CCCC")
-        self.d2.setVisible(st.supports == "CCCC" and not self.preview)
+        self.d2.setVisible(st.supports in ("CCCC", "SSSS") and not self.preview)
+        self.d2.setText(D2_TEXT_SSSS if st.supports == "SSSS" else D2_TEXT)
+        self.d2.setToolTip(D2_TOOLTIP_SSSS if st.supports == "SSSS" else D2_TOOLTIP)
         self.ssss_independent.setVisible(st.supports == "SSSS" and not self.preview)
-        if self.d2.isChecked() != st.with_d2:
+        chosen = st.with_fd_ssss if st.supports == "SSSS" else st.with_d2
+        if self.d2.isChecked() != chosen:
             self.d2.blockSignals(True)
-            self.d2.setChecked(st.with_d2)
+            self.d2.setChecked(chosen)
             self.d2.blockSignals(False)
         self.route_status.set_status(*ROUTE_STATUS[st.scope])
         self._show_load(st)

@@ -153,14 +153,16 @@ class RunRecord:
         if self.is_demo:
             return f"N = {st.N} · {grid} · демонстрация"
         route = st.route
+        fd_ssss = " · + МКР SSSS" if self.d2_requested and st.supports == "SSSS" else ""
         if route == ROUTE_R3:
-            return f"N = 1 · R3 · {grid}" + (" · строгий режим" if st.strict else "")
+            return f"N = 1 · R3 · {grid}" + (" · строгий режим" if st.strict else "") + fd_ssss
         if route == ROUTE_R4:
-            return f"N = {st.N} · R4 {st.r4_mode}, {st.transform} · {grid}"
+            return f"N = {st.N} · R4 {st.r4_mode}, {st.transform} · {grid}{fd_ssss}"
         if st.supports == "CCCC":
             d2 = " · + МКР D2" if self.d2_requested else ""
             return f"CCCC · N = {st.N} · s = {st.cccc_half_steps} · исследование · {grid}{d2}"
-        return f"SSSS · N = {st.N} · исследование, s = {st.texts['half_steps'].strip()} · {grid}"
+        fd = " · + МКР SSSS" if self.d2_requested else ""
+        return f"SSSS · N = {st.N} · исследование, s = {st.texts['half_steps'].strip()} · {grid}{fd}"
 
     def log(self, level, text, important=False):
         entry = (datetime.now().strftime("%H:%M:%S"), level, text)
@@ -270,7 +272,9 @@ class RunManager(QObject):
         if problems:
             raise AdapterInputError("; ".join(problems))
         run = self._new_run(snapshot, "КК-ВИМ", ORIGIN_SOLVER, "Расчёт в отдельном процессе", request=request)
-        run.d2_requested = request.supports == "CCCC" and bool(getattr(snapshot, "with_d2", False))
+        # CCCC: D2; SSSS: the full discrete solution of Pi_h (kkvim_ssss_fd_worker) - two schemes, never mixed
+        run.d2_requested = request.supports in ("CCCC", "SSSS") and bool(
+            getattr(snapshot, "d2", request.supports == "CCCC" and getattr(snapshot, "with_d2", False)))
         if series is not None:
             run.series_id = series.series_id
             run.navier = self._series_point(series, request)
@@ -286,7 +290,7 @@ class RunManager(QObject):
         run.log("ИНФО", f"Расчёт запущен: {route['title']}; KK-VIM {solver}, {request.supports}, N = {request.N}, "
                         f"сетка {request.n_x}×{request.n_y}", important=True)
         if run.d2_requested:
-            run.log("ИНФО", f"Выбран независимый расчёт «{d2_job.TITLE}»: после КК-ВИМ, в отдельном процессе, для тех же "
+            run.log("ИНФО", f"Выбран независимый расчёт «{d2_job.title_of(request.supports)}»: после КК-ВИМ, в отдельном процессе, для тех же "
                             "a, b, h, E, ν, q и той же сетки; поле КК-ВИМ ему не передаётся", important=True)
         if request.route == ROUTE_R4:
             run.log("ПРЕДУПРЕЖДЕНИЕ", "R4: все результаты PROVISIONAL / NOT_QUALIFIED (D-047, D-048)", important=True)
@@ -431,7 +435,7 @@ class RunManager(QObject):
                       "kkvim_wall_s": None if started is None or received is None else received - started}
         self._log_outcome(run, outcome)
         if run.d2_requested and self._start_d2(run):
-            self._stage(run, f"Независимый расчёт «{d2_job.TITLE}» в отдельном процессе")
+            self._stage(run, f"Независимый расчёт «{d2_job.title_of(run.request.supports)}» в отдельном процессе")
             return
         self._complete(run)
 
@@ -464,19 +468,21 @@ class RunManager(QObject):
 
     def _start_d2(self, run):
         """Start the D2 process of ``run``; True if it runs (its record is "pending" until it answers)."""
+        supports = run.request.supports
         if self.d2_factory is None:
-            run.d2 = d2_job.not_run_record("процесс D2 недоступен в этой конфигурации")
+            run.d2 = d2_job.not_run_record("процесс двумерного МКР недоступен в этой конфигурации", supports)
             run.log("ПРЕДУПРЕЖДЕНИЕ", run.d2["reason"], important=True)
             return False
-        run.d2 = d2_job.pending_record()
+        run.d2 = d2_job.pending_record(supports)
         try:
             run._d2_job = self.d2_factory(d2_job.worker_input(run.request))
         except OSError as exc:
-            run.d2 = {"state": d2_job.FAILED, "reason": f"{d2_job.STATE_TEXT[d2_job.FAILED]}: процесс не запущен: {exc}"}
+            run.d2 = {"state": d2_job.FAILED, "supports": supports,
+                      "reason": f"{d2_job.state_text(d2_job.FAILED, supports)}: процесс не запущен: {exc}"}
             run.log("ПРЕДУПРЕЖДЕНИЕ", run.d2["reason"], important=True)
             return False
-        run.log("ИНФО", f"«{d2_job.TITLE}» запущен в отдельном процессе (вход: a, b, h, E, ν, q, n_x, n_y; без поля КК-ВИМ)",
-                important=True)
+        run.log("ИНФО", f"«{d2_job.title_of(supports)}» запущен в отдельном процессе (вход: a, b, h, E, ν, q, n_x, n_y; без поля "
+                        "КК-ВИМ)", important=True)
         return True
 
     def _poll_d2(self, run):
@@ -490,10 +496,12 @@ class RunManager(QObject):
             centre = ("нет узла в центре" if d2["w_centre_m"] is None else
                       f"w в центре = {d2['w_centre_m']!r} m, β_a = {d2['beta_a']!r}")
             timing = d2["timing"]
-            run.log("ИНФО", f"{d2_job.TITLE}: {centre}; e_D2 = {d2['e_D2_m']!r} m; вызов solve "
-                            f"{timing.get('solve_s', 0.0):.3f} с, процесс D2 {timing.get('wall_s', 0.0):.3f} с", important=True)
+            own = (f"невязка {d2['residual_max_rel']!r} масштаба округления, Π_h = {d2['energy_J']!r} J"
+                   if d2_job.supports_of(d2) == "SSSS" else f"e_D2 = {d2['e_D2_m']!r} m")
+            run.log("ИНФО", f"{d2_job.title_of(d2)}: {centre}; {own}; решение "
+                            f"{timing.get('solve_s', 0.0):.3f} с, процесс {timing.get('wall_s', 0.0):.3f} с", important=True)
         else:
-            run.log("ПРЕДУПРЕЖДЕНИЕ", f"{d2_job.TITLE} не получен: {d2['reason']}", important=True)
+            run.log("ПРЕДУПРЕЖДЕНИЕ", f"{d2_job.title_of(run.request.supports)} не получен: {d2['reason']}", important=True)
         self._complete(run)
 
     def _save_protocol(self, run):
@@ -574,7 +582,7 @@ class RunManager(QObject):
         run.stop_criterion = "error"
         run.log("ОШИБКА", message, important=True)
         if run.d2_requested and run.d2 is None:
-            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ завершился ошибкой до запуска D2")
+            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ завершился ошибкой до запуска двумерного МКР", run.request.supports)
         self._advance_series(run)
 
     def stop(self, run_id):
@@ -585,8 +593,8 @@ class RunManager(QObject):
         if run._d2_job is not None:  # KK-VIM has answered, D2 runs: stop D2 only; the KK-VIM result is kept
             run._d2_job.terminate()
             run._d2_job = None
-            run.d2 = d2_job.cancelled_record()
-            run.log("ПРЕДУПРЕЖДЕНИЕ", f"«{d2_job.TITLE}» остановлен пользователем; процесс D2 завершён; результат КК-ВИМ "
+            run.d2 = d2_job.cancelled_record(run.request.supports)
+            run.log("ПРЕДУПРЕЖДЕНИЕ", f"«{d2_job.title_of(run.request.supports)}» остановлен пользователем; процесс {'МКР SSSS' if run.request.supports == 'SSSS' else 'D2'} завершён; результат КК-ВИМ "
                                       "сохранён", important=True)
             if series is not None and series.active:  # «Стоп» of a point cancels the rest of its series
                 series.status = "cancelled"
@@ -600,7 +608,7 @@ class RunManager(QObject):
             series.status = "cancelled"
             self.seriesChanged.emit(series.series_id)
         if run.d2_requested and run.d2 is None:
-            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ остановлен пользователем")
+            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ остановлен пользователем", run.request.supports)
         self._end(run, "stopped", "Остановлен пользователем")
         run.log("ПРЕДУПРЕЖДЕНИЕ",
                 f"Остановлен пользователем через {format_duration(run._elapsed_final)}; "

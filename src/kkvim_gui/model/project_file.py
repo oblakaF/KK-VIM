@@ -45,7 +45,9 @@ MAX_TEXT = 4000  # characters of one entered value
 TOP_KEYS = ("format", "schema_version", "project", "setup", "run_config")
 PROJECT_KEYS = ("name", "created", "modified", "program_version")
 SETUP_KEYS = ("texts", "units", "supports", "theory", "N", "r4_mode", "transform", "strict", "ssss_research",
-              "cccc_half_steps", "load_mode", "with_d2", "display")
+              "cccc_half_steps", "load_mode", "with_d2", "with_fd_ssss", "display")
+# KK-VIM-LIVE-LINEAR-COMPARISON-01: written only when chosen, read as False when absent, so every earlier file stays valid
+OPTIONAL_SETUP_KEYS = ("with_fd_ssss",)
 UNIT_KEYS = tuple(key for key, spec in FIELDS.items() if spec.units)
 
 
@@ -71,6 +73,7 @@ def setup_document(state):
         "transform": state.transform, "strict": state.strict, "ssss_research": state.ssss_research,
         "cccc_half_steps": state.cccc_half_steps, "load_mode": state.load_mode, "with_d2": state.with_d2,
         "display": [key for key in DISPLAY_KEYS if key in state.display],
+        **({"with_fd_ssss": True} if state.with_fd_ssss else {}),
     }
 
 
@@ -171,7 +174,7 @@ def _display(value):
 
 def _state(setup):
     """SetupState of the "setup" entry, with every value and every rule of the form checked."""
-    _object(setup, "setup", SETUP_KEYS)
+    _object(setup, "setup", tuple(k for k in SETUP_KEYS if k not in OPTIONAL_SETUP_KEYS or k in (setup or {})))
     texts = _object(setup["texts"], "setup.texts", tuple(FIELDS))
     for key in FIELDS:
         _string(texts[key], f"setup.texts.{key}")
@@ -191,6 +194,7 @@ def _state(setup):
         cccc_half_steps=_integer(setup["cccc_half_steps"], "setup.cccc_half_steps"),
         load_mode=_one_of(setup["load_mode"], "setup.load_mode", LOAD_MODES),
         with_d2=_flag(setup["with_d2"], "setup.with_d2"),
+        with_fd_ssss=_flag(setup.get("with_fd_ssss", False), "setup.with_fd_ssss"),
         display=_display(setup["display"]),
     )
     # The rules of the form: a research choice belongs to its own route only and is reset with N and the supports
