@@ -40,6 +40,20 @@ FORBIDDEN = (
     ("kkvim_gui", "skfem"),
     ("kkvim", "skfem"),
     ("kkvim_reference", "skfem"),
+    # the SSSS full-discrete worker (KK-VIM-LIVE-LINEAR-COMPARISON-01): kkvim_reference only, like D2
+    ("kkvim_gui", "kkvim_ssss_fd_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim"),
+    ("kkvim_ssss_fd_worker", "kkvim_gui"),
+    ("kkvim_ssss_fd_worker", "kkvim_d2_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim_navier_worker"),
+    ("kkvim", "kkvim_ssss_fd_worker"),
+    ("kkvim_reference", "kkvim_ssss_fd_worker"),
+    ("kkvim_d2_worker", "kkvim_ssss_fd_worker"),
+    ("kkvim_navier_worker", "kkvim_ssss_fd_worker"),
+    # the two independent reference workers never import each other (KK-VIM-GUI-UNIFIED-COMPARISON-INTEGRATION-01)
+    ("kkvim_fem_worker", "kkvim_ssss_fd_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim_fem_worker"),
+    ("kkvim_ssss_fd_worker", "skfem"),
 )
 
 

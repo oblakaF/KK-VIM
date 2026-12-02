@@ -406,12 +406,12 @@ class AnalysisWindow(QMainWindow):
         self._watch_tools()
 
     def _add_d2_tab(self):
-        from kkvim_gui.analysis.d2_tab import TAB_TITLE, TAB_TOOLTIP, D2Tab
+        from kkvim_gui.analysis.d2_tab import D2Tab, tab_title, tab_tooltip
 
         self.d2_tab = D2Tab(self.session, self.outcome, self.run, trailing=(FigureLanguageSwitch(self.session),))
         index = self.tabs.indexOf(self.comparison) + 1
-        self.tabs.insertTab(index, self.d2_tab, TAB_TITLE)
-        self.tabs.setTabToolTip(index, TAB_TOOLTIP)
+        self.tabs.insertTab(index, self.d2_tab, tab_title(self.run.d2))
+        self.tabs.setTabToolTip(index, tab_tooltip(self.run.d2))
         self._watch_tools()
 
     def set_navier(self, navier):

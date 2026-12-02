@@ -40,10 +40,27 @@ TAB_TITLE = "МКР D2"
 TAB_TOOLTIP = ("Независимый расчёт МКР — двумерный (D2) для тех же входных данных: поле, сечения рядом с КК-ВИМ, "
                "значения в узлах и время вычислений")
 VALUE_HEADERS = ("i", "j", "x, m", "y, m", "w D2, m", "w КК-ВИМ, m", "Δw = w_КК-ВИМ − w_D2, m")
+VALUE_HEADERS_SSSS = ("i", "j", "x, m", "y, m", "w МКР SSSS, m", "w КК-ВИМ, m", "Δw = w_КК-ВИМ − w_МКР SSSS, m")
 SCOPE_NOTE = ("D2 — независимая реализация той же дискретной задачи, что и КК-ВИМ CCCC (D-049.1, D-049.8). Разность "
               "КК-ВИМ − D2 — отличие приближения КК-ВИМ (N членов, s полушагов) от полного дискретного решения на той же "
               "сетке; она не является ошибкой континуальной модели пластины и не проверяет сеточную погрешность. "
               "Порога согласия нет; научный статус КК-ВИМ не меняется.")
+TAB_TITLE_SSSS = "МКР SSSS"
+TAB_TOOLTIP_SSSS = ("Независимое точное решение той же дискретной задачи SSSS (функционал Π_h) для тех же входных данных: поле, "
+                    "сечения рядом с КК-ВИМ, значения в узлах, невязка, энергия и время вычислений")
+SCOPE_NOTE_SSSS = ("МКР SSSS — точный минимум того же дискретного функционала Π_h, что решает КК-ВИМ SSSS (R4_NUMERICAL_SPEC "
+                   "2.1; эталон QA R4, kkvim_reference.r4_spectral_control), в отдельном процессе, без КК-ВИМ и его поля. "
+                   "Разность КК-ВИМ − МКР SSSS — ошибка приближения конечного N на той же сетке; разность МКР SSSS − Навье "
+                   "(вкладка «Сравнение») — сеточная погрешность. Это не схема D2 (CCCC). Порога согласия нет; научный статус "
+                   "КК-ВИМ не меняется.")
+
+
+def tab_title(record):
+    return TAB_TITLE_SSSS if d2_job.supports_of(record) == "SSSS" else TAB_TITLE
+
+
+def tab_tooltip(record):
+    return TAB_TOOLTIP_SSSS if d2_job.supports_of(record) == "SSSS" else TAB_TOOLTIP
 
 
 def _s(value):
@@ -73,15 +90,19 @@ class D2Tab(QWidget):
         d2 = self.record
         ok = d2.get("state") == d2_job.OK
         body = QVBoxLayout()
-        head = Card(d2_job.TITLE, right=label("рассчитан для этих входных данных" if ok else d2.get("state", ""), "tag"))
+        self.ssss = d2_job.supports_of(d2) == "SSSS" or getattr(getattr(run, "request", None), "supports", "") == "SSSS"
+        self.short = "МКР SSSS" if self.ssss else "D2"
+        self.legend_key = "legend.d2.ssss" if self.ssss else "legend.d2"
+        head = Card(d2_job.title_of("SSSS" if self.ssss else "CCCC"),
+                    right=label("рассчитан для этих входных данных" if ok else d2.get("state", ""), "tag"))
         self.state_label = StatusLabel("neutral" if ok else "warning",
-                                       d2_job.STATE_TEXT.get(d2.get("state"), d2.get("state", "")))
+                                       d2_job.state_text(d2.get("state"), "SSSS" if self.ssss else "CCCC"))
         self.state_label.setWordWrap(True)
         head.body.addWidget(self.state_label)
         if d2.get("reason"):
             reason = label(d2["reason"], wrap=True)
             head.body.addWidget(reason)
-        head.body.addWidget(Note(SCOPE_NOTE, "info"))
+        head.body.addWidget(Note(SCOPE_NOTE_SSSS if self.ssss else SCOPE_NOTE, "info"))
         body.addWidget(head)
         self.figure_x = self.figure_y = None
         self.values = None
@@ -89,10 +110,10 @@ class D2Tab(QWidget):
         self.result_rows = []
         if ok:
             self.result_rows = self._result_rows()
-            results = Card("Результаты D2 (размерные и безразмерные)")
+            results = Card(f"Результаты {self.short} (размерные и безразмерные)")
             results.body.addLayout(key_value(self.result_rows))
             body.addWidget(results)
-            method = Card("Метод, вход и уточнение")
+            method = Card("Метод, вход и проверка решения" if self.ssss else "Метод, вход и уточнение")
             method.body.addLayout(key_value(self._method_rows()))
             body.addWidget(method)
         timing = Card("Время вычислений (одно исполнение; наблюдение, не сравнение алгоритмов)")
@@ -124,8 +145,10 @@ class D2Tab(QWidget):
         i0, j0 = field.shape[0] // 2, field.shape[1] // 2  # the centre line (a node line; not interpolated)
         self.at_y = NodeSelector("y", self.y, j0)
         self.at_x = NodeSelector("x", self.x, i0)
-        self.figure_x = Figure(session, outcome, "d2.section.x.title", {"y": self.y[j0]})
-        self.figure_y = Figure(session, outcome, "d2.section.y.title", {"x": self.x[i0]})
+        self.title_x, self.title_y = (("d2.section.x.title.ssss", "d2.section.y.title.ssss") if self.ssss
+                                      else ("d2.section.x.title", "d2.section.y.title"))
+        self.figure_x = Figure(session, outcome, self.title_x, {"y": self.y[j0]})
+        self.figure_y = Figure(session, outcome, self.title_y, {"x": self.x[i0]})
         t = session.tokens
         self.curves = {}
         for fig, axis in ((self.figure_x, "axis.x"), (self.figure_y, "axis.y")):
@@ -148,10 +171,10 @@ class D2Tab(QWidget):
         figures.addWidget(self.figure_y)
         fig_box = QWidget()
         fig_box.setLayout(figures)
-        model = RowsModel(VALUE_HEADERS, field.size, self._value_row, digits=10)
+        model = RowsModel(VALUE_HEADERS_SSSS if self.ssss else VALUE_HEADERS, field.size, self._value_row, digits=10)
         self.values = table_view(model)
-        values = Card(f"Значения D2 в узлах: {field.shape[0]} × {field.shape[1]}",
-                      right=label("поле D2 сохраняется в d2_field.csv пакета расчёта", "tag"))
+        values = Card(f"Значения {self.short} в узлах: {field.shape[0]} × {field.shape[1]}",
+                      right=label(f"поле {self.short} сохраняется в d2_field.csv пакета расчёта", "tag"))
         values.body.addWidget(self.values)
         split = QSplitter()
         split.setOrientation(Qt.Orientation.Vertical)
@@ -183,13 +206,13 @@ class D2Tab(QWidget):
                      (f"α = w_c·D/(q·l⁴), l = min(a, b) = {d2['short_side_m']!r} m (эталон)", repr(d2["alpha_short_side"]))]
         m = d2.get("w_max_abs_node") or {}
         if m:
-            rows.append(("Наибольший |w| D2 (по узлам)", f"{m['w_m']!r} m в узле i = {m['i']}, j = {m['j']}"))
+            rows.append((f"Наибольший |w| {self.short} (по узлам)", f"{m['w_m']!r} m в узле i = {m['i']}, j = {m['j']}"))
         rows.append(("Жёсткость D (эталон, flexural_rigidity)", f"{d2['D']!r} N·m; D КК-ВИМ = {o.D!r} N·m"))
         self.difference = d2_job.field_difference(d2, o)
         if self.difference is not None:
             dd = self.difference
-            rows.append(("max |w_КК-ВИМ − w_D2| по узлам", f"{dd['delta_w_m']!r} m (знаковое) в узле i = {dd['i']}, "
-                                                          f"j = {dd['j']}; относительно max|w_D2|: "
+            rows.append((f"max |w_КК-ВИМ − w_{self.short}| по узлам", f"{dd['delta_w_m']!r} m (знаковое) в узле i = {dd['i']}, "
+                                                          f"j = {dd['j']}; относительно max|w_{self.short}|: "
                                                           f"{fmt(dd['relative_to_max_abs_d2'], 6)}"))
         else:
             rows.append(("Разность полей", "не вычисляется: поле КК-ВИМ — диагностическое или не получено"))
@@ -204,11 +227,9 @@ class D2Tab(QWidget):
             ("Источник", d2["source"]),
             ("Вход (СИ, точные значения)", f"a = {inp['a']!r} m · b = {inp['b']!r} m · h = {inp['t']!r} m · E = {inp['E']!r} Pa"
                                           f" · ν = {inp['nu']!r} · q = {inp['q']!r} Pa · {inp['supports']}"),
-            ("Сетка", f"n_x = {inp['n_x']}, n_y = {inp['n_y']} интервалов; {p.get('unknowns')} неизвестных; "
-                      f"упорядочение {p.get('ordering')}; ненулевых в LU {d2['factor_nnz']}"),
-            ("Собственная оценка ошибки e_D2", f"{d2['e_D2_m']!r} m (последняя поправка уточнения; не ошибка сетки)"),
-            ("Уточнение", f"{d2['refinement_steps']} шагов; поправки, m: {', '.join(repr(v) for v in d2['corrections_m'])}"),
-            ("max |r| перед шагами", ", ".join(repr(v) for v in d2["residual_max"])),
+            ("Сетка", f"n_x = {inp['n_x']}, n_y = {inp['n_y']} интервалов; {p.get('unknowns')} неизвестных"),
+            *d2_job.detail_rows(d2),
+            *([] if self.ssss else [("max |r| перед шагами", ", ".join(repr(v) for v in d2.get("residual_max") or []))]),
             ("Версии", ", ".join(f"{k} {v}" for k, v in (d2.get("versions") or {}).items()) or "—"),
         ]
 
@@ -217,10 +238,10 @@ class D2Tab(QWidget):
         rt = d2.get("runtime") or {}
         p = d2.get("problem") or {}
         r = self.outcome.request
-        rows = [("Сетка и неизвестные", f"{r.n_x} × {r.n_y} интервалов; D2: {p.get('unknowns', '—')} неизвестных "
+        rows = [("Сетка и неизвестные", f"{r.n_x} × {r.n_y} интервалов; {self.short}: {p.get('unknowns', '—')} неизвестных "
                                         f"(внутренние узлы); КК-ВИМ: N = {r.N}, s = {self.outcome.s}")]
         if rt:
-            rows.append(("Компьютер и среда (процесс D2)", f"{rt.get('platform')}; {rt.get('processor') or rt.get('machine')}; "
+            rows.append((f"Компьютер и среда (процесс {self.short})", f"{rt.get('platform')}; {rt.get('processor') or rt.get('machine')}; "
                                                            f"логических процессоров {rt.get('cpu_count')}; "
                                                            f"Python {rt.get('python')}"))
         return rows
@@ -243,7 +264,7 @@ class D2Tab(QWidget):
 
         d2_curve, kk_curve, _ = self.curves[fig]
         n = self.outcome.request.N
-        curves = [Curve("d2", d2_curve, "МКР D2", lambda lang: fig_text(lang, "legend.d2"),
+        curves = [Curve("d2", d2_curve, "МКР SSSS" if self.ssss else "МКР D2", lambda lang: fig_text(lang, self.legend_key),
                         lambda: self.section_rows(direction, "d2"), default_style(1, "dash", "t"))]
         if self.kk_field is not None:
             curves.insert(0, Curve("kkvim", kk_curve, f"КК-ВИМ, N = {n}", lambda lang: fig_text(lang, "legend.kkvim", N=n),
@@ -256,7 +277,7 @@ class D2Tab(QWidget):
         d2_curve.setData(self.x, self.record["field"][:, j] * MM)
         if self.kk_field is not None:
             kk_curve.setData(self.x, self.kk_field[:, j] * MM)
-        self.figure_x.set_title("d2.section.x.title", y=self.y[j])
+        self.figure_x.set_title(self.title_x, y=self.y[j])
         if getattr(self.figure_x, "tools", None) is not None:
             self.figure_x.tools.rehome()
 
@@ -266,7 +287,7 @@ class D2Tab(QWidget):
         d2_curve.setData(self.y, self.record["field"][i, :] * MM)
         if self.kk_field is not None:
             kk_curve.setData(self.y, self.kk_field[i, :] * MM)
-        self.figure_y.set_title("d2.section.y.title", x=self.x[i])
+        self.figure_y.set_title(self.title_y, x=self.x[i])
         if getattr(self.figure_y, "tools", None) is not None:
             self.figure_y.tools.rehome()
 
@@ -274,6 +295,6 @@ class D2Tab(QWidget):
         lang = self.session.figure_language
         for d2_curve, kk_curve, legend in self.curves.values():
             legend.clear()
-            legend.addItem(d2_curve, fig_text(lang, "legend.d2"))
+            legend.addItem(d2_curve, fig_text(lang, self.legend_key))
             if self.kk_field is not None:
                 legend.addItem(kk_curve, fig_text(lang, "legend.kkvim", N=self.outcome.request.N))

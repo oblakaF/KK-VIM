@@ -135,7 +135,7 @@ def test_open_restores_the_saved_setup_requests_and_display_in_the_form(main, tm
         assert all(view.fields[k].unit() == state.units[k] for k in state.units), name
         assert view.N.currentData() == state.N and view.supports.current() == state.supports, name
         assert view.research.isChecked() == state.research and view.ssss_research.isChecked() == state.ssss_research
-        assert view.d2.isChecked() == state.with_d2, name
+        assert view.d2.isChecked() == (state.with_fd_ssss if state.supports == "SSSS" else state.with_d2), name
         assert {k for k, box in view.display_boxes.items() if box.isChecked()} <= set(state.display), name
         assert header_text(main) == path.name and not main.modified and main.state == "setup"
     assert main.started == [] and main.errors == []

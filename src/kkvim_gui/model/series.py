@@ -171,7 +171,9 @@ def _point(index, request, run, navier, d2_requested=False):
 def series_data(series, manager) -> SeriesData:
     """The SeriesData of ``series`` (runs.SeriesRecord) with the runs of ``manager`` (runs.RunManager)."""
     first = series.requests[0]
-    d2_requested = first.supports == "CCCC" and bool(getattr(getattr(series, "snapshot", None), "with_d2", False))
+    snapshot = getattr(series, "snapshot", None)
+    d2_requested = first.supports in ("CCCC", "SSSS") and bool(
+        getattr(snapshot, "d2", first.supports == "CCCC" and getattr(snapshot, "with_d2", False)))
     points, method = [], ""
     for k, request in enumerate(series.requests):
         run = manager.get(series.run_ids[k]) if k < len(series.run_ids) else None

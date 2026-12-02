@@ -51,7 +51,9 @@ MAX_TEXT = 4000  # characters of one entered value
 TOP_KEYS = ("format", "schema_version", "project", "setup", "run_config")
 PROJECT_KEYS = ("name", "created", "modified", "program_version")
 SETUP_KEYS = ("texts", "units", "supports", "theory", "N", "r4_mode", "transform", "strict", "ssss_research",
-              "cccc_half_steps", "load_mode", "with_d2", "display")
+              "cccc_half_steps", "load_mode", "with_d2", "with_fd_ssss", "display")
+# KK-VIM-LIVE-LINEAR-COMPARISON-01: written only when chosen, read as False when absent, so every earlier file stays valid
+OPTIONAL_SETUP_KEYS = ("with_fd_ssss",)
 COMPARISON_KEYS = ("compare", "approximations", "cmp_r4_mode", "cmp_r4_half_steps", "cmp_ssss_research", "cmp_r46_half_steps",
                    "cmp_cccc_s1", "cmp_cccc_s26", "cmp_fem", "cmp_fem_mesh")
 UNIT_KEYS = tuple(key for key, spec in FIELDS.items() if spec.units)
@@ -79,6 +81,7 @@ def setup_document(state):
         "transform": state.transform, "strict": state.strict, "ssss_research": state.ssss_research,
         "cccc_half_steps": state.cccc_half_steps, "load_mode": state.load_mode, "with_d2": state.with_d2,
         "display": [key for key in DISPLAY_KEYS if key in state.display],
+        **({"with_fd_ssss": True} if state.with_fd_ssss else {}),
         **({"comparison": comparison_document(state)} if comparison_used(state) else {}),
     }
 
@@ -216,7 +219,9 @@ def _comparison(value):
 
 def _state(setup, version=1):
     """SetupState of the "setup" entry, with every value and every rule of the form checked."""
-    _object(setup, "setup", SETUP_KEYS + (("comparison",) if version >= 2 else ()))
+    present = setup if isinstance(setup, dict) else {}
+    _object(setup, "setup", tuple(k for k in SETUP_KEYS if k not in OPTIONAL_SETUP_KEYS or k in present)
+            + (("comparison",) if version >= 2 else ()))
     texts = _object(setup["texts"], "setup.texts", tuple(FIELDS))
     for key in FIELDS:
         _string(texts[key], f"setup.texts.{key}")
@@ -236,6 +241,7 @@ def _state(setup, version=1):
         cccc_half_steps=_integer(setup["cccc_half_steps"], "setup.cccc_half_steps"),
         load_mode=_one_of(setup["load_mode"], "setup.load_mode", LOAD_MODES),
         with_d2=_flag(setup["with_d2"], "setup.with_d2"),
+        with_fd_ssss=_flag(setup.get("with_fd_ssss", False), "setup.with_fd_ssss"),
         display=_display(setup["display"]),
         **(_comparison(setup["comparison"]) if version >= 2 else {}),
     )

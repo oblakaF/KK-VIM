@@ -232,22 +232,24 @@ def timing_table(timing=None, d2=None) -> list[dict]:
 
 
 def _d2_section(outcome: RunOutcome, d2, files) -> str:
-    """Section 6a: D2 computed for this run (CCCC), or the reason it is absent."""
-    title = f"<h2>6а. {_e(d2_job.TITLE)} — рассчитан для этих входных данных</h2>"
+    """Section 6a: the two-dimensional FD solution computed for this run (D2 for CCCC, Pi_h for SSSS), or why it is absent."""
     if d2 is None:
         return ""
+    supports = d2_job.supports_of(d2) if "supports" in d2 or "inputs" in d2 else outcome.request.supports
+    ssss = supports == "SSSS"
+    short = "МКР SSSS" if ssss else "D2"
+    title = f"<h2>6а. {_e(d2_job.title_of(supports))} — рассчитан для этих входных данных</h2>"
     if d2.get("state") != d2_job.OK:
-        rows = [("Состояние", f"<b>{_e(d2_job.STATE_TEXT.get(d2.get('state'), d2.get('state')))}</b>"),
-                ("Причина", _e(d2.get("reason", ""))), ("Файлы D2", "не созданы: значения D2 нет и не подставляются")]
+        rows = [("Состояние", f"<b>{_e(d2_job.state_text(d2.get('state'), supports))}</b>"),
+                ("Причина", _e(d2.get("reason", ""))), (f"Файлы {short}", f"не созданы: значения {short} нет и не подставляются")]
         return f"{title}<table>{_rows(rows)}</table>"
     inp, p = d2["inputs"], d2.get("problem") or {}
-    rows = [("Состояние", f"<b>{_e(d2_job.STATE_TEXT[d2_job.OK])}</b> "
+    rows = [("Состояние", f"<b>{_e(d2_job.state_text(d2_job.OK, supports))}</b> "
                           "(расчёт выполнен для этого запуска, не сохранённые данные)"),
             ("Метод", f"<code>{_e(d2['method'])}</code>"), ("Источник", _e(d2["source"])),
             ("Вход (СИ)", _e(f"a = {inp['a']!r} m, b = {inp['b']!r} m, h = {inp['t']!r} m, E = {inp['E']!r} Pa, "
                              f"ν = {inp['nu']!r}, q = {inp['q']!r} Pa, {inp['supports']}")),
-            ("Сетка", _e(f"n_x = {inp['n_x']}, n_y = {inp['n_y']}; {p.get('unknowns')} неизвестных; упорядочение "
-                         f"{p.get('ordering')}; ненулевых в LU {d2['factor_nnz']}")),
+            ("Сетка", _e(f"n_x = {inp['n_x']}, n_y = {inp['n_y']}; {p.get('unknowns')} неизвестных")),
             ("Жёсткость D (эталон)", f"{_e(benchmarks.full(d2['D']))} N·m")]
     if d2["w_centre_m"] is None:
         rows.append(("w в центре", _e(d2.get("centre_reason", ""))))
@@ -257,15 +259,18 @@ def _d2_section(outcome: RunOutcome, d2, files) -> str:
                  ("β_a = w_c·D/(q·a⁴) (длина a)", f"{_e(benchmarks.full(d2['beta_a']))}"),
                  (f"α = w_c·D/(q·l⁴), l = min(a, b) = {d2['short_side_m']!r} m", _e(benchmarks.full(d2["alpha_short_side"])))]
     diff = d2_job.field_difference(d2, outcome)
-    rows += [("max |w_КК-ВИМ − w_D2| по узлам", "не вычисляется: поле КК-ВИМ не является результатом" if diff is None else
+    limits = ("МКР SSSS — точный минимум того же дискретного функционала Π_h (R4_NUMERICAL_SPEC 2.1), что решает КК-ВИМ SSSS: "
+              "разность КК-ВИМ − МКР SSSS — ошибка приближения конечного N на этой сетке, разность МКР SSSS − Навье — сеточная "
+              "погрешность; это не схема D2 (CCCC); порога согласия нет; научный статус КК-ВИМ не меняется." if ssss else
+              "D2 — независимая реализация той же дискретной задачи (D-049.1, D-049.8): разность КК-ВИМ − D2 "
+              "не является ошибкой континуальной модели пластины и не проверяет сеточную погрешность; "
+              "наблюдаемый второй порядок по сетке не доказан как глобальная оценка; порога согласия нет; "
+              "научный статус КК-ВИМ не меняется.")
+    rows += [(f"max |w_КК-ВИМ − w_{short}| по узлам", "не вычисляется: поле КК-ВИМ не является результатом" if diff is None else
               _e(f"{diff['delta_w_m']!r} m (знаковое) в узле i = {diff['i']}, j = {diff['j']}")),
-             ("Собственная оценка ошибки e_D2", f"{_e(benchmarks.full(d2['e_D2_m']))} m (последняя поправка уточнения)"),
-             ("Уточнение", _e(f"{d2['refinement_steps']} шагов; поправки {d2['corrections_m']!r} m")),
-             ("Файлы D2", f"<code>{_e(files.get('d2_field', '—'))}</code>, <code>{_e(files.get('d2_result', '—'))}</code>"),
-             ("Ограничения", _e("D2 — независимая реализация той же дискретной задачи (D-049.1, D-049.8): разность КК-ВИМ − D2 "
-                                "не является ошибкой континуальной модели пластины и не проверяет сеточную погрешность; "
-                                "наблюдаемый второй порядок по сетке не доказан как глобальная оценка; порога согласия нет; "
-                                "научный статус КК-ВИМ не меняется."))]
+             *[(label_, _e(value)) for label_, value in d2_job.detail_rows(d2)],
+             (f"Файлы {short}", f"<code>{_e(files.get('d2_field', '—'))}</code>, <code>{_e(files.get('d2_result', '—'))}</code>"),
+             ("Ограничения", _e(limits))]
     return f"{title}<table>{_rows(rows)}</table>"
 
 
@@ -467,9 +472,11 @@ def write_d2_field_csv(outcome: RunOutcome, d2, path) -> Path:
     field = d2["field"]
     h_x, h_y = r.a / r.n_x, r.b / r.n_y
     header = [f"{name} [{unit}]" if unit else name for name, unit in D2_FIELD_COLUMNS]
-    comments = [f"# {d2_job.TITLE}: computed for this run in a separate process ({d2['method']})",
-                "# QA reference D2: the same discrete problem as KK-VIM CCCC (D-049.1, D-049.8); not a qualified result "
-                "of the plate model; nodes x = i h_x, y = j h_y; w = 0 on the boundary"]
+    ssss = d2_job.supports_of(d2) == "SSSS"
+    comments = [f"# {d2_job.title_of(d2)}: computed for this run in a separate process ({d2['method']})",
+                ("# SSSS full discrete solution of Pi_h (R4_NUMERICAL_SPEC 2.1): the same discrete problem as KK-VIM SSSS; not D2"
+                 if ssss else "# QA reference D2: the same discrete problem as KK-VIM CCCC (D-049.1, D-049.8)")
+                + "; not a qualified result of the plate model; nodes x = i h_x, y = j h_y; w = 0 on the boundary"]
     rows = ((i, j, i * h_x, j * h_y, float(field[i, j])) for i in range(field.shape[0]) for j in range(field.shape[1]))
     export._write_csv(Path(path), comments, header, rows)
     return Path(path)

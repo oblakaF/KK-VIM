@@ -32,8 +32,11 @@ within SERIES_MIN…SERIES_MAX; the result is the ordinary text of "q_series", c
 
 Independent method for comparison (GUI-MULTIMETHOD-CCCC-D2-01): ``with_d2`` — for CCCC, also compute «МКР — двумерный
 (D2)» (the QA reference D2 of the same discrete problem, ``backend.d2_job``) for the same plate and grid, in its own
-process after the KK-VIM run (for a series: at every q). On by default; it applies to CCCC only: SSSS keeps the Navier
-reference and D2 (the clamped-plate scheme) is never offered for SSSS. It does not enter the RunRequest of the solver.
+process after the KK-VIM run (for a series: at every q). On by default; it applies to CCCC only. For SSSS
+(KK-VIM-LIVE-LINEAR-COMPARISON-01) the separate choice ``with_fd_ssss`` (off by default, the same place in the form) computes the
+full discrete solution of the accepted SSSS functional Pi_h (``kkvim_ssss_fd_worker``) on the same grid, next to the Navier
+reference (continuum); D2 (the clamped-plate scheme) is never used for SSSS, and the two schemes are never mixed. Neither enters
+the RunRequest of the solver.
 
 Results and comparison (GUI-OWNER-COMPARISON-SELECT-01): ``display`` — the curves shown after the run (KK-VIM last
 half-step, «Цикл 1/2/3» = the completed full cycles k = 1, 2, 3, s = 2k of the same run (D-030; formerly labelled
@@ -114,7 +117,7 @@ DISPLAY_TITLES = {  # keys 1, 2, 3: the completed full cycles k of one run (neve
     2: "Цикл 2 — k=2, s=4",
     3: "Цикл 3 — k=3, s=6",
     "navier": "Навье — эталон для SSSS",
-    "d2": "МКР — двумерный (D2) — сравнение для CCCC",
+    "d2": "МКР — двумерный: D2 для CCCC, полная дискретная задача Π_h для SSSS",
 }
 CMP_FEM_MESH_DEFAULT, CMP_FEM_MESH_RANGE = 32, (2, 256)  # the live FEM mesh of a comparison (fem_job.MESH_MIN/MAX)
 CMP_R46_DEFAULT = 40  # = kkvim.research_ssss.S_STUDY, the largest s of the study of N = 4-6 (D-056.7); shown and editable
@@ -269,7 +272,8 @@ class SetupState:
     ssss_research: bool = False  # SSSS N = 4-6: the explicit research choice (D-056.7)
     cccc_half_steps: int = 1  # CCCC: the exact number of half-steps; s = 1 by default (no continuation)
     load_mode: str = "single"  # "single": one load q; "series": the loads of "q_series", one run each
-    with_d2: bool = True  # CCCC: also «МКР — двумерный (D2)» for the same plate and grid (never for SSSS)
+    with_d2: bool = True  # CCCC: also «МКР — двумерный (D2)» for the same plate and grid
+    with_fd_ssss: bool = False  # SSSS: also the full discrete solution of Pi_h for the same plate and grid (off by default)
     display: frozenset = DISPLAY_ALL  # curves shown after the run: a display choice only, never a computation
     # comparison of approximations VIM-N (model.approximations); off by default
     compare: bool = False
@@ -302,6 +306,8 @@ class SetupState:
             raise ValueError(f"unknown transform {choices['transform']!r}")
         if "with_d2" in choices and not isinstance(choices["with_d2"], bool):
             raise ValueError(f"with_d2 must be True or False, got {choices['with_d2']!r}")
+        if "with_fd_ssss" in choices and not isinstance(choices["with_fd_ssss"], bool):
+            raise ValueError(f"with_fd_ssss must be True or False, got {choices['with_fd_ssss']!r}")
         if "load_mode" in choices and choices["load_mode"] not in LOAD_MODES:
             raise ValueError(f"unknown load mode {choices['load_mode']!r}")
         if "display" in choices:
@@ -360,8 +366,9 @@ class SetupState:
 
     @property
     def d2(self):
-        """True if «МКР — двумерный (D2)» is computed with the run: CCCC and the choice is on."""
-        return self.supports == "CCCC" and self.with_d2
+        """True if the two-dimensional finite-difference solution is computed with the run (D2 for CCCC, the full discrete
+        solution of Pi_h for SSSS) and the choice is on."""
+        return (self.supports == "CCCC" and self.with_d2) or (self.supports == "SSSS" and self.with_fd_ssss)
 
     @property
     def scopes(self):
@@ -434,8 +441,10 @@ def display_options(state):
     if state.supports == "SSSS":
         out.append(DisplayOption("navier", DISPLAY_TITLES["navier"], True,
                                  "рассчитывается автоматически в отдельном процессе для каждого q; флажок — только показ"))
-        out.append(DisplayOption("d2", DISPLAY_TITLES["d2"], False,
-                                 "для SSSS: D2 — сравнение для CCCC; эталон SSSS — Навье"))
+        out.append(DisplayOption("d2", DISPLAY_TITLES["d2"], state.with_fd_ssss,
+                                 "полная дискретная задача Π_h SSSS будет рассчитана в отдельном процессе (флажок «МКР — "
+                                 "двумерный SSSS» в «Граничные условия»)" if state.with_fd_ssss else
+                                 "не будет рассчитана: не выбран флажок «МКР — двумерный SSSS» в «Граничные условия»"))
     else:
         out.append(DisplayOption("navier", DISPLAY_TITLES["navier"], False,
                                  "решение Навье относится только к шарнирному опиранию SSSS"))
@@ -519,7 +528,7 @@ def to_config(state):
         method.update(ssss_research=state.ssss_research, half_steps=quantity("half_steps"))
     else:
         method.update(half_steps=state.cccc_half_steps)
-        method["independent_d2"] = state.d2  # «МКР — двумерный (D2)» for the same plate and grid
+    method["independent_d2"] = state.d2  # two-dimensional FD for the same plate and grid: D2 (CCCC) / Pi_h (SSSS)
     return {
         "geometry": {k: quantity(k) for k in ("a", "b", "h")},
         "material": {"E": quantity("E"), "nu": quantity("nu")},
@@ -574,15 +583,16 @@ def method_text(state):
         d2 = " · + МКР — двумерный (D2) для сравнения" if state.d2 else ""
         return (f"КК-ВИМ, N = {state.N} · CCCC, исследование, s = {state.cccc_half_steps} · RESEARCH_ONLY / PROVISIONAL / "
                 f"NOT_QUALIFIED · {state.theory}{d2}")
+    fd = " · + МКР — двумерный SSSS (Π_h) для сравнения" if state.d2 else ""
     if state.scope == "r46":
         chosen = "выбрано" if state.ssss_research else "не выбрано"
-        return f"КК-ВИМ, N = {state.N} · SSSS, исследование N = 4–6 ({chosen}) · RESEARCH_ONLY · {state.theory}"
+        return f"КК-ВИМ, N = {state.N} · SSSS, исследование N = 4–6 ({chosen}) · RESEARCH_ONLY · {state.theory}{fd}"
     if state.N == 1:
         strict = " · строгий режим" if state.strict else ""
-        return f"КК-ВИМ, N = 1 · R3 (принятый решатель){strict} · {state.theory}"
+        return f"КК-ВИМ, N = 1 · R3 (принятый решатель){strict} · {state.theory}{fd}"
     mode = {R4_RESEARCH_STOP: "исследовательский D-048", R4_RESEARCH_FIXED: "фиксированное число полушагов",
             R4_NORMATIVE: "нормативный D-047"}[state.r4_mode]
-    return f"КК-ВИМ, N = {state.N} · R4, {mode}, {state.transform} · {state.theory}"
+    return f"КК-ВИМ, N = {state.N} · R4, {mode}, {state.transform} · {state.theory}{fd}"
 
 
 def summary_rows(state):
