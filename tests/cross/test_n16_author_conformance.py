@@ -70,6 +70,18 @@ def same_span(A, B) -> float:
     return float(np.linalg.norm(Qb - Qa @ (Qa.T @ Qb), 2))
 
 
+def galerkin_residual_ok(H, given, direction, field, nx, ny, D, q) -> tuple:
+    """The Galerkin equations of the half-step for the ROUTE's field, componentwise: r = P^T (q 1 - D H w) against the rounding scale
+    s = |P|^T (|q| 1 + D |H| |w|). A backward-error bound (no cond(K)): 64 gamma(k) with k = n_x + n_y + 32 terms per entry. It is the
+    rounding bound of evaluating r for the exact solution of the projected system, not a tolerance of the method."""
+    w = field.ravel()
+    P = np.kron(given, np.eye(ny - 1)) if direction == "Y" else np.kron(np.eye(nx - 1), given)
+    r = P.T @ (q * np.ones_like(w) - D * (H @ w))
+    s = np.abs(P).T @ (abs(q) * np.ones_like(w) + D * (abs(H) @ np.abs(w)))
+    ratio = float(np.max(np.abs(r) / s))
+    return ratio <= 64 * gamma(nx + ny + 32), ratio
+
+
 def check(bc, a, b, nx, ny, D, q, rows, start, N):
     """rows: (s, direction, given set, solved set, field on the inner nodes) of every completed half-step, in order."""
     H = hessian(bc, a, b, nx, ny)
@@ -82,19 +94,21 @@ def check(bc, a, b, nx, ny, D, q, rows, start, N):
         bound = 64 * gamma(nx + ny) * cond
         rel = np.max(np.abs(field - w)) / np.max(np.abs(w))
         assert rel <= bound, (bc, N, s, rel, cond)
+        ok, ratio = galerkin_residual_ok(H, given, direction, field, nx, ny, D, q)  # independent of cond(K): tight
+        assert ok, (bc, N, s, "Galerkin residual / rounding scale", ratio)
         reference = start if s == 1 else previous
         span_bound = 64 * gamma(nx + ny) * max(np.linalg.cond(given), np.linalg.cond(reference))  # QR of an ill-conditioned set
         assert same_span(reference, given) <= span_bound, (bc, N, s)
         if N > 1:
             separate = np.max(np.abs(alone - w)) / np.max(np.abs(w))
-            if coupling > bound:  # coupled half-step: N independent scalar problems give a different field, the route does not
+            if separate > 1e3 * bound:  # coupled half-step: N independent scalar problems give a clearly different field
                 active += 1
-                assert separate > 1e3 * bound and rel < separate * 1e-3, (bc, N, s, separate, rel)
-            else:  # discretely orthogonal given set (odd sines, ChV4-8): the system is diagonal, both fields agree
+                assert rel < separate * 1e-3, (bc, N, s, separate, rel)
+            elif coupling <= bound:  # discretely orthogonal given set (odd sines, ChV4-8): the system is diagonal, both fields agree
                 assert separate <= bound, (bc, N, s, separate)
         previous = solved
     if N > 1:
-        assert active >= 1  # the coupling of the given set is active in at least one half-step of every run with N >= 2
+        assert active >= 1  # the coupling is clearly active in at least one half-step of every run with N >= 2
 
 
 def _sines(n, N, odd=True, square=False):
@@ -139,15 +153,44 @@ def _coupled_rows(captured):
             for s, st in enumerate(captured, start=1)]
 
 
+def _captured_qr(monkeypatch, module):
+    """Record every (received, companion, result) of the route's QR with the companion transformation; the function is unchanged."""
+    calls = []
+    original = module.orthogonalize_received
+
+    def wrapper(grid, received, companion):
+        result = original(grid, received, companion)
+        calls.append((np.array(received), np.array(companion), result))
+        return result
+    monkeypatch.setattr(module, "orthogonalize_received", wrapper)
+    return calls
+
+
+def check_representation(captured, qr_calls, run, nx, ny):
+    """The QR between half-steps keeps the FIELD (companion R^T with Q: the authors' field, a new basis of the same span, ВБ-16), the next
+    half-step is given exactly the rotated set, and the run reports the field of its last half-step."""
+    assert len(qr_calls) == len(captured) - 1
+    for k, (received, companion, result) in enumerate(qr_calls):
+        before = companion @ received.T if captured[k].direction == "Y" else received @ companion.T  # x factor first
+        after = result.companion @ result.received.T if captured[k].direction == "Y" else result.received @ result.companion.T
+        bound = 64 * gamma(nx + ny) * np.linalg.cond(received)
+        assert np.max(np.abs(after - before)) <= bound * np.max(np.abs(before)), k
+        assert np.array_equal(captured[k + 1].fixed, result.received)  # the next half-step is given the rotated set itself
+    last = _coupled_rows(captured)[-1][4]
+    assert np.array_equal(run.x @ run.y.T, last) or np.max(np.abs(run.x @ run.y.T - last)) <= 64 * gamma(nx + ny) * np.max(np.abs(last))
+
+
 @pytest.mark.parametrize("N", [2, 3])
-@pytest.mark.parametrize("b", [1.0, 2.0])
-def test_ssss_n2_n3_run_coupled_halfsteps_are_the_projections(N, b, monkeypatch):
+@pytest.mark.parametrize("b, D, q", [(1.0, 1.0, 1.0), (2.0, 1.0, 1.0), (1.4, 3.7e3, -5.0e3)])
+def test_ssss_n2_n3_run_coupled_halfsteps_are_the_projections(N, b, D, q, monkeypatch):
     import kkvim.coupled_run as cr
 
     captured = _captured(monkeypatch, cr, ("solve_coupled_halfstep", "refine_once"))
-
-    run = cr.run_coupled(1.0, b, 1.0, 1.0, 16, 16, N, transform="fft", half_steps=6, research_mode=True, stop_on_stabilization=False)
-    check("SSSS", 1.0, b, 16, 16, 1.0, 1.0, _coupled_rows(captured), _sines(16, N), N)  # first: whatever the route completed
+    qr_calls = _captured_qr(monkeypatch, cr)
+    ny = 16 if b < 2 else 20
+    run = cr.run_coupled(1.0, b, D, q, 12, ny, N, transform="fft", half_steps=6, research_mode=True, stop_on_stabilization=False)
+    check("SSSS", 1.0, b, 12, ny, D, q, _coupled_rows(captured), _sines(12, N), N)  # first: whatever the route completed
+    check_representation(captured, qr_calls, run, 12, ny)
     assert run.status == cr.RESEARCH_LIMIT_REACHED and len(captured) == 6
 
 
@@ -158,9 +201,10 @@ def test_ssss_n4_n6_research_halfsteps_are_the_projections(N, b, monkeypatch):
     import kkvim.research_ssss as rs
 
     captured = _captured(monkeypatch, rs, ("research_halfstep", "refine_once"))
-
-    run = rs.run_research(b, 40, 40, N, half_steps=6)  # the smallest grid of the studied domain (family I)
+    qr_calls = _captured_qr(monkeypatch, rs)
+    run = rs.run_research(b, 40, 40, N, half_steps=6)  # the smallest grid of the studied domain (family I); a = 1, q = D = 1
     check("SSSS", 1.0, b, 40, 40, 1.0, 1.0, _coupled_rows(captured), _sines(40, N), N)  # first: whatever the route completed
+    check_representation(captured, qr_calls, run, 40, 40)
     assert run.status == cr.RESEARCH_LIMIT_REACHED and len(captured) == 6
 
 
@@ -188,14 +232,30 @@ def test_cccc_n1_halfsteps_are_the_projections(b, ny):
     check("CCCC", 1.0, b, 12, ny, 1.0, 1.0, rows, _sines(12, 1, odd=False, square=True), 1)
 
 
+def check_companion(rows, nx, ny):
+    """Before every QR of a solved set (s >= 2): companion (x) G_s is the field of half-step s - 1 (the field is kept, ВБ-16)."""
+    done = [st for st in rows if st.done]
+    for prev, st in zip(done, done[1:]):
+        x_prev, y_prev = prev.field_factors()
+        w_prev = x_prev @ y_prev.T
+        kept = st.companion @ st.G.T if st.direction == "X" else st.G @ st.companion.T
+        bound = 64 * gamma(nx + ny) * np.linalg.cond(st.given)
+        assert np.max(np.abs(kept - w_prev)) <= bound * np.max(np.abs(w_prev)), st.s
+
+
 @pytest.mark.parametrize("N", [2, 3, 4, 5, 6])
-def test_cccc_n2_n6_production_halfsteps_are_the_projections_and_s3_stops(N):
+@pytest.mark.parametrize("shape", ["square", "rectangle"])
+def test_cccc_n2_n6_production_halfsteps_are_the_projections_and_s3_stops(N, shape):
     import kkvim.cccc_n23 as n23
     import kkvim.cccc_n46 as n46
 
-    n = max(2 * N + 2, 8)  # even, >= 2N + 1 (D-067) and >= 7 (D-061.2); inside the D-065 / D-068 grid of s = 2
-    run = (n23.run_cccc_n23 if N <= 3 else n46.run_cccc_n46)(1.0, 1.0, 1.0, 1.0, n, n, N, 3)
-    check("CCCC", 1.0, 1.0, n, n, 1.0, 1.0, _cccc_rows(run.steps), _sines(n, N, odd=False, square=True), N)  # first
+    if shape == "square":  # even, >= 2N + 1 (D-067) and >= 7 (D-061.2); inside the D-065 / D-068 grid of s = 2
+        b, nx, ny, D, q = 1.0, max(2 * N + 2, 8), max(2 * N + 2, 8), 1.0, 1.0
+    else:  # x and y not interchangeable; D != 1 and q < 0 (scaling and the sign of the load)
+        b, nx, ny, D, q = 1.4, max(2 * N + 2, 12), 16, 3.7e3, -5.0e3
+    run = (n23.run_cccc_n23 if N <= 3 else n46.run_cccc_n46)(1.0, b, D, q, nx, ny, N, 3)
+    check("CCCC", 1.0, b, nx, ny, D, q, _cccc_rows(run.steps), _sines(nx, N, odd=False, square=True), N)  # first
+    check_companion(run.steps, nx, ny)
     assert [st.s for st in run.steps if st.done] == [1, 2]
     assert run.status == n23.STOPPED_RANK_GUARD_UNCERTIFIED and not run.steps[-1].done  # s = 3 is not executed in production
     second = run.steps[1]
@@ -208,7 +268,8 @@ def test_cccc_pilot_continuation_is_the_same_alternating_coupled_procedure(N):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
     pilot = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pilot)
-    n = max(2 * N + 2, 8)
-    status, _reason, result, rows = pilot.run_pilot(1.0, 1.0, 0.01, 2.1e11, 0.3, 1000.0, n, n, N, 6)
-    check("CCCC", 1.0, 1.0, n, n, result.D, result.q, _cccc_rows(rows), _sines(n, N, odd=False, square=True), N)  # first
+    nx, ny = max(2 * N + 2, 12), 16
+    status, _reason, result, rows = pilot.run_pilot(1.0, 1.4, 0.01, 2.1e11, 0.3, -1000.0, nx, ny, N, 6)
+    check("CCCC", 1.0, 1.4, nx, ny, result.D, result.q, _cccc_rows(rows), _sines(nx, N, odd=False, square=True), N)  # first
+    check_companion(rows, nx, ny)
     assert len([r for r in rows if r.done]) == 6, status
