@@ -238,6 +238,16 @@ class ApproxData:
         p = next((p for p in self.points if p.q == q and p.point is not None and p.point.d2_w_m is not None), None)
         return None if p is None else p.point.d2_w_m
 
+    @property
+    def fd_name(self):
+        """The short name of the computed two-dimensional FD of this comparison: D2 (CCCC) or the SSSS Pi_h scheme; never
+        «D2» for SSSS (adede48)."""
+        return "МКР SSSS (Π_h)" if self.supports == "SSSS" else "D2"
+
+    @property
+    def fd_name_en(self):
+        return "FD SSSS (Pi_h)" if self.supports == "SSSS" else "D2"
+
     def fem_record(self, q):
         return (self.fem or {}).get(q)
 
@@ -281,7 +291,11 @@ def approximation_data(series, manager) -> ApproxData:
     from kkvim_gui.model import series as sd
 
     first = series.requests[0]
-    d2_requested = first.supports == "CCCC" and bool(getattr(series.snapshot, "with_d2", False))
+    # The two-dimensional FD of the comparison: D2 for CCCC, the full discrete Pi_h for SSSS (KK-VIM-LIVE-LINEAR-COMPARISON-01),
+    # the same rule as runs.start and series.series_data, so a computed SSSS Pi_h is never dropped from the comparison.
+    snapshot = series.snapshot
+    d2_requested = first.supports in ("CCCC", "SSSS") and bool(
+        getattr(snapshot, "d2", first.supports == "CCCC" and getattr(snapshot, "with_d2", False)))
     points = []
     for k, request in enumerate(series.requests):
         run = manager.get(series.run_ids[k]) if k < len(series.run_ids) else None

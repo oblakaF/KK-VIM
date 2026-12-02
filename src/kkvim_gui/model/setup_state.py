@@ -516,7 +516,6 @@ def to_config(state):
             method["r46"] = {"ssss_research": state.cmp_ssss_research, "half_steps": state.cmp_r46_half_steps}
         if state.supports == "CCCC":
             method["cccc"] = {"half_steps_N1": state.cmp_cccc_s1, "half_steps_N2_6": state.cmp_cccc_s26}
-            method["independent_d2"] = state.d2
         method["independent_fem"] = {"enabled": state.cmp_fem, "mesh": [state.cmp_fem_mesh, state.cmp_fem_mesh],
                                      "method": "kkvim_fem_worker: scikit-fem 12.0.2, Morley triangle"}
         method["note"] = ap.OWNER_NOTE
@@ -528,7 +527,10 @@ def to_config(state):
         method.update(ssss_research=state.ssss_research, half_steps=quantity("half_steps"))
     else:
         method.update(half_steps=state.cccc_half_steps)
-    method["independent_d2"] = state.d2  # two-dimensional FD for the same plate and grid: D2 (CCCC) / Pi_h (SSSS)
+    # Two-dimensional FD for the same plate and grid: D2 (CCCC, always recorded as before) / Pi_h (SSSS, recorded only when
+    # chosen), so the run_config of every earlier SSSS project (which has no such key) is still the one its setup gives.
+    if state.supports == "CCCC" or state.d2:
+        method["independent_d2"] = state.d2
     return {
         "geometry": {k: quantity(k) for k in ("a", "b", "h")},
         "material": {"E": quantity("E"), "nu": quantity("nu")},

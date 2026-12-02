@@ -405,8 +405,9 @@ class RunManager(QObject):
         return series
 
     def _reused_d2(self, run):
-        """A comparison: the D2 record of an earlier run of the same comparison at the same q (D2 depends only on a, b, h,
-        E, ν, q and the grid, never on N), or None. Only an answered D2 is reused, with the run it came from."""
+        """A comparison: the two-dimensional FD record (D2 for CCCC, Pi_h for SSSS) of an earlier run of the same comparison
+        at the same q (it depends only on a, b, h, E, ν, q, the grid and the supports, which are one per comparison, never on
+        N), or None. Only an answered record is reused, with the run it came from."""
         series = self.get_series(run.series_id)
         if series is None or series.kind != "approximations":
             return None
@@ -549,8 +550,10 @@ class RunManager(QObject):
         reused = self._reused_d2(run) if run.d2_requested else None
         if reused is not None:
             run.d2 = reused
-            run.log("ИНФО", f"«{d2_job.TITLE}»: использован результат расчёта № {reused['reused_from_run']} этого сравнения — те же "
-                            "a, b, h, E, ν, q и сетка (D2 от N не зависит); D2 заново не запускался", important=True)
+            short = d2_job.SHORT.get(run.request.supports, "МКР D2")
+            run.log("ИНФО", f"«{d2_job.title_of(run.request.supports)}»: использован результат расчёта № {reused['reused_from_run']} "
+                            f"этого сравнения — те же a, b, h, E, ν, q и сетка ({short} от N не зависит); {short} заново не "
+                            "запускался", important=True)
             self._complete(run)
             return
         if run.d2_requested and self._start_d2(run):

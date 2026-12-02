@@ -7,8 +7,9 @@ scaled or substituted here:
   run with THAT N at that q, only if the run ended as requested with a result field and the centre is a grid node; any
   other run stays in the table with its reason (no point is manufactured);
 - «Прогиб — N»: the centre deflection of every VIM-N at the chosen q, with the references at that q;
-- references: Navier (SSSS) and D2 (CCCC) were COMPUTED for these inputs in separate processes (a D2 reused within the
-  comparison names the run it was computed in); stored benchmark data (FEM Morley, published, stored D2 or Navier of
+- references: Navier (SSSS), D2 (CCCC) and, when chosen, the full discrete SSSS solution of Pi_h (``kkvim_ssss_fd_worker``,
+  named «МКР SSSS (Π_h)», never «D2») were COMPUTED for these inputs in separate processes (a two-dimensional FD result
+  reused within the comparison names the run it was computed in); stored benchmark data (FEM Morley, published, stored D2 or Navier of
   ``benchmarks_v1.json``) appear only for exactly matching inputs and are labelled as stored, never as executed;
 - the live FEM (Morley, ``kkvim_fem_worker``), when chosen, was COMPUTED for these inputs on its own mesh after the KK-VIM
   runs (one process per load); «Эталоны и время» lists every reference with its state and the timers with their boundaries;
@@ -51,6 +52,12 @@ HEADERS = ("Расчёт №", "VIM-N", "q, kPa", "Решатель (решен�
 REF_HEADERS = ("q, kPa", "Эталон", "Происхождение", "Состояние", "w в центре, mm", "β = w_c D/(q a⁴)", "Сетка",
                "Невязка (отн.)", "Время решения, с", "Полное время процесса, с", "Примечание")
 TIMING_HEADERS = ("Расчёт", "q, kPa", "Таймер", "Время, с", "Граница таймера")
+
+
+def headers_of(data):
+    """HEADERS with the name of the comparison's two-dimensional FD (D2 for CCCC, МКР SSSS (Π_h) for SSSS)."""
+    name = data.fd_name
+    return tuple(h.replace("D2", name) if h in ("D2 (рассчитан), mm", "Δ к D2, %") else h for h in HEADERS)
 
 
 def _pct(a, b):
@@ -181,7 +188,7 @@ class ApproximationWindow(QMainWindow):
         if data.supports == "SSSS":
             self._add_box(row, "navier", "Навье (рассчитан)")
         if data.d2:
-            self._add_box(row, "d2", "D2 (рассчитан)")
+            self._add_box(row, "d2", f"{data.fd_name} (рассчитан)")
         if data.fem_mesh:
             self._add_box(row, "fem", f"МКЭ Морли (рассчитан, {data.fem_mesh[0]}×{data.fem_mesh[1]})")
         if data.stored_kinds:
@@ -267,7 +274,8 @@ class ApproximationWindow(QMainWindow):
         if d.supports == "SSSS":
             refs.append(("navier", "Навье (рассчитан для этих входных данных)", "Navier (computed)", d.navier_at, "status.warning", "t"))
         if d.d2:
-            refs.append(("d2", "D2 (рассчитан для этих входных данных)", "D2 (computed)", d.d2_at, "text.secondary", "s"))
+            refs.append(("d2", f"{d.fd_name} (рассчитан для этих входных данных)", f"{d.fd_name_en} (computed)", d.d2_at,
+                         "text.secondary", "s"))
         if d.fem_mesh:
             m = f"{d.fem_mesh[0]}×{d.fem_mesh[1]}"
             refs.append(("fem", f"МКЭ Морли {m} (рассчитан для этих входных данных)", f"FEM Morley {m} (computed)", d.fem_at,
@@ -320,7 +328,7 @@ class ApproximationWindow(QMainWindow):
             stored_pct = "; ".join(f"{k} {_pct(w, sw):+.4g}" for k, sw in stored) if stored and w is not None else None
             note = sp.reason if sp is not None and sp.reason else ""
             if p.d2_reused_from is not None:
-                note = (note + "; " if note else "") + f"D2 — результат расчёта № {p.d2_reused_from} (те же входные данные)"
+                note = (note + "; " if note else "") + f"{d.fd_name} — результат расчёта № {p.d2_reused_from} (те же входные данные)"
             out.append((p.run_id, ap.label(p.N), p.q * KPA, f"{p.solver} ({', '.join(p.decisions)})", p.budget, p.s, p.k,
                         None if sp is None else (sp.solver_status or sp.run_status), None if sp is None else sp.field_role,
                         "да" if p.on_curve else "нет", f"{p.grid[0]}×{p.grid[1]}", None if p.runtime_s is None else round(p.runtime_s, 2),
@@ -330,7 +338,8 @@ class ApproximationWindow(QMainWindow):
 
     def _build_table(self):
         self.table_rows = self.rows()
-        self.model = RowsModel(HEADERS, len(self.table_rows), lambda r: self.table_rows[r], digits=10)
+        self.headers = headers_of(self.data)
+        self.model = RowsModel(self.headers, len(self.table_rows), lambda r: self.table_rows[r], digits=10)
         self.table = table_view(self.model)
         self.open_button = QPushButton("Открыть расчёт (поле, циклы, отчёт)")
         self.open_button.setToolTip("Обычное окно анализа выбранного расчёта: поле, сечения, «Циклы 1–3», сравнение, отчёт")
@@ -357,9 +366,12 @@ class ApproximationWindow(QMainWindow):
             if d.d2:
                 d2w = d.d2_at(q)
                 run = None if first is None else first.run_id
-                out.append((q * KPA, "МКР D2", "рассчитан (отдельный процесс)", "ok" if d2w is not None else "нет значения", _mm(d2w),
-                            None, f"{d.grid[0]}×{d.grid[1]}", None, None, None,
-                            f"тот же дискретный оператор, что КК-ВИМ CCCC (D-049.1); расчёт № {run}", None))
+                role = ("точное решение той же дискретной задачи Π_h SSSS, что решает КК-ВИМ (R4_NUMERICAL_SPEC 2.1); "
+                        "МКР SSSS − Навье — сеточная погрешность" if d.supports == "SSSS" else
+                        "тот же дискретный оператор, что КК-ВИМ CCCC (D-049.1)")
+                out.append((q * KPA, "МКР SSSS (Π_h)" if d.supports == "SSSS" else "МКР D2", "рассчитан (отдельный процесс)",
+                            "ok" if d2w is not None else "нет значения", _mm(d2w), None, f"{d.grid[0]}×{d.grid[1]}", None, None, None,
+                            f"{role}; расчёт № {run}", None))
             if d.fem_mesh:
                 r = d.fem_record(q) or {}
                 ok = r.get("state") == fem_job.OK
@@ -404,7 +416,8 @@ class ApproximationWindow(QMainWindow):
         col = QVBoxLayout()
         col.addWidget(label("«Рассчитан» — вычислен для этих входных данных в отдельном процессе; «сохранённые данные» — значения "
                             "benchmarks_v1.json при точном совпадении входных данных, не вычислялись. МКЭ — другая дискретизация "
-                            "той же модели на своей сетке; D2 — тот же дискретный оператор, что КК-ВИМ CCCC. Порога согласия нет.",
+                            "той же модели на своей сетке; D2 — тот же дискретный оператор, что КК-ВИМ CCCC; МКР SSSS (Π_h) — "
+                            "точное решение той же дискретной задачи SSSS. Порога согласия нет.",
                             "secondary", wrap=True))
         col.addWidget(self.ref_table, 2)
         col.addWidget(label("Время: одно исполнение каждого метода — наблюдение, не сравнение быстродействия. Границы таймеров "
@@ -445,7 +458,7 @@ class ApproximationWindow(QMainWindow):
         w = csv.writer(buf, lineterminator="\n")
         buf.write(f"# {ap.OWNER_NOTE}\n# references: 'рассчитан' = computed for these inputs in a separate process; 'сохранённые' = "
                   "stored data of benchmarks_v1.json, exact inputs only\n")
-        w.writerow(HEADERS)
+        w.writerow(headers_of(self.data))
         for r in self.table_rows:
             w.writerow(["" if v is None else repr(v) if isinstance(v, float) else v for v in r])
         buf.write("# references per load (executed and stored)\n")
@@ -488,7 +501,7 @@ class ApproximationWindow(QMainWindow):
             report.heading("1. Обозначения и статус")
             report.paragraph(ap.OWNER_NOTE + ".")
             report.paragraph("Каждое VIM-N — отдельный расчёт со своим N; точки кривых — только расчёты, завершённые как запрошено, с "
-                             "узлом в центре. Навье и D2 рассчитаны для этих входных данных в отдельных процессах; сохранённые данные "
+                             "узлом в центре. Навье, D2 (CCCC) и МКР SSSS (Π_h) рассчитаны для этих входных данных в отдельных процессах; сохранённые данные "
                              "(benchmarks_v1.json) показаны только при точном совпадении входных данных и не рассчитывались. Разности "
                              "знаковые, порога согласия нет.")
             report.heading("2. Графики")
