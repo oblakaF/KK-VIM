@@ -193,6 +193,16 @@ def test_without_the_choice_and_for_ssss_there_is_no_d2(main, qtbot):
     finish(main, qtbot)
     assert run.d2_requested and run.d2["state"] == "ok" and run.d2["scheme"] == "SSSS_FULL_DISCRETE"
     assert [c.inputs["contract"] for c in InlineD2.created] == ["kkvim-ssss-fd-worker/1"]
+    from kkvim_gui.analysis.d2_tab import D2Tab, tab_title
+    from kkvim_gui.figures.text import fig_text
+
+    tab = D2Tab(main.session, run.outcome, run)
+    qtbot.addWidget(tab)
+    assert tab_title(run.d2) == "МКР SSSS" and tab.short == "МКР SSSS"
+    for lang in ("ru", "en"):  # the SSSS tab never names D2
+        assert "D2" not in fig_text(lang, tab.title_x, y=0.5) and "D2" not in fig_text(lang, tab.title_y, x=0.5)
+        assert "D2" not in fig_text(lang, tab.legend_key)
+    assert not any("D2" in str(text) for row in tab.result_rows for text in row)
 
 
 def test_stop_during_d2_stops_d2_only_and_keeps_kkvim(main, qtbot, monkeypatch):
