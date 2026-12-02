@@ -272,6 +272,22 @@ def test_every_status_has_its_exit_code_and_note():
     assert cli_cccc_n23.EXIT_CODES[cn.NOT_EXECUTED_OUTSIDE_DOMAIN] == 2 and cli_cccc_n23.EXIT_CODES[cn.ERROR_INPUT] == 3
 
 
+@pytest.mark.parametrize("bits, code, status, outcome, done", [
+    (2000, 0, cn.COMPLETED_FIXED_HALF_STEPS, "COMPLETED_RESEARCH_CALCULATION", 4),
+    (120, 6, cn.STOPPED_RANK_GUARD_UNCERTIFIED, "PROTECTIVE_STOP", None),
+    (32, 7, cn.CERTIFICATE_EXECUTION_FAILURE, "EXECUTION_FAILURE", 2),
+])
+def test_the_three_kinds_of_outcome_of_a_certified_run(tmp_path, capsys, bits, code, status, outcome, done):
+    """D-075: a completed research calculation (0), a protective stop (6), an execution failure of the certificate (7); the record says which."""
+    half_steps = 4 if bits != 120 else 8
+    assert cli.main(command(tmp_path, "--certificate-bits", str(bits), N=2, half_steps=half_steps)) == code
+    d = document(tmp_path)
+    assert d["status"] == status and d["run_outcome"] == outcome and d["sequence_certificate"]["settings"]["bits"] == bits
+    assert done is None or d["half_steps_completed"] == done
+    assert d["field"]["role"] == ("research" if code == 0 else "diagnostic") and "Traceback" not in capsys.readouterr().err
+    assert d["timing"]["binary64_s_total"] > 0 and (d["timing"]["certificate_s"] is not None or code == 7)
+
+
 @pytest.mark.parametrize("changes, N, code, status", [
     ({}, 1, 2, cn.NOT_EXECUTED_OUTSIDE_DOMAIN), ({}, 4, 2, cn.NOT_EXECUTED_OUTSIDE_DOMAIN), ({"nx": 6}, 2, 2, cn.NOT_EXECUTED_OUTSIDE_DOMAIN),
     ({"b": 6.0}, 3, 2, cn.NOT_EXECUTED_OUTSIDE_DOMAIN), ({"q": 0.0}, 2, 3, cn.ERROR_INPUT), ({"t": -0.01}, 3, 3, cn.ERROR_INPUT),

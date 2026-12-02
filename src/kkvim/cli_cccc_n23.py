@@ -466,7 +466,8 @@ def say_certificate(stream, document) -> None:
     if not record:
         return
     timing = document["timing"]
-    cli._say(stream, f"Сертификат D-075: {record['outcome']}; строк CERTIFIED {record['certified_rows']} из {len(record['rows'])}; P = "
+    rows = record.get("rows") or []
+    cli._say(stream, f"Сертификат D-075: {record.get('outcome')}; строк CERTIFIED {record.get('certified_rows', 0)} из {len(rows)}; P = "
                      f"{record['settings']['bits']} бит; время сертификата {timing['certificate_s']} с, binary64 {timing['binary64_s_total']} с")
     if record.get("failure"):
         cli._say(stream, f"Отказ исполнения: {record['failure']['kind']}: {record['failure']['reason']}")

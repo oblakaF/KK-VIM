@@ -637,7 +637,10 @@ def _continue(steps: list, a: float, b: float, D: float, q: float, n_x: int, n_y
     cert = None
 
     def finish(status, reason, outcome, failure=None):
-        body = cert.summary() if cert is not None else {"run_record": record, "settings": seqcert.asdict(settings), "rows": []}
+        body = cert.summary() if cert is not None else {"version": seqcert.VERSION, "decision": seqcert.DECISION, "run_record": record,
+                                                        "run_sha256": seqcert.record_sha256(record), "settings": seqcert.asdict(settings),
+                                                        "start": None, "rows": [], "certified_rows": 0, "binding": [], "e3": [], "e4": {},
+                                                        "seconds_total": None, "peak_memory_mb": None}
         if cert is not None:
             cert.failure = failure
             body["failure"] = failure
