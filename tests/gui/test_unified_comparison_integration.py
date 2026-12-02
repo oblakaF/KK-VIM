@@ -192,3 +192,13 @@ def test_project_with_fd_and_comparison_is_version_2_and_round_trips(tmp_path):
     assert doc["schema_version"] == 2 and doc["setup"]["with_fd_ssss"] is True and doc["setup"]["comparison"]["cmp_fem"]
     assert doc["run_config"]["method"]["independent_d2"] is True
     assert project_file.read(path).state == state2
+
+
+def test_report_text_names_only_the_references_of_the_comparison():
+    """The PDF paragraph lists the references actually computed for this comparison (SSSS: Navier and Pi_h; CCCC: D2)."""
+    import inspect
+
+    from kkvim_gui.analysis import approximations as an
+
+    source = inspect.getsource(an.ApproximationWindow.build_report)
+    assert "Навье, D2 (CCCC) и МКР SSSS" not in source and "d.fd_name" in source

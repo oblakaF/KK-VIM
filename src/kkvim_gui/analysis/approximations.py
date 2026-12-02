@@ -500,8 +500,11 @@ class ApproximationWindow(QMainWindow):
                                list(self.marks(lang)), meta={"kind": "kkvim-vim-n-comparison", "series": d.series_id})
             report.heading("1. Обозначения и статус")
             report.paragraph(ap.OWNER_NOTE + ".")
+            executed = (["Навье"] if d.supports == "SSSS" else []) + ([d.fd_name] if d.d2 else []) + (["МКЭ Морли"] if d.fem_mesh else [])
+            computed = (", ".join(executed) + (" рассчитан" if len(executed) == 1 else " рассчитаны")
+                        + " для этих входных данных в отдельных процессах; " if executed else "")
             report.paragraph("Каждое VIM-N — отдельный расчёт со своим N; точки кривых — только расчёты, завершённые как запрошено, с "
-                             "узлом в центре. Навье, D2 (CCCC) и МКР SSSS (Π_h) рассчитаны для этих входных данных в отдельных процессах; сохранённые данные "
+                             f"узлом в центре. {computed + 'сохранённые' if computed else 'Сохранённые'} данные "
                              "(benchmarks_v1.json) показаны только при точном совпадении входных данных и не рассчитывались. Разности "
                              "знаковые, порога согласия нет.")
             report.heading("2. Графики")
