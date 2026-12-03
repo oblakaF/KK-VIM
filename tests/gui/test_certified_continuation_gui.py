@@ -69,6 +69,8 @@ def test_execution_failure_of_the_certificate_is_an_error_with_a_diagnostic_fiel
     assert o.is_error and o.field_role == "diagnostic" and not o.requested_completed
     assert o.certificate["summary"]["failure_kind"] == kind and o.certificate["document"]["outcome"] == "EXECUTION_FAILURE"
     assert "Отказ исполнения сертификата" in o.stop_text
+    # the solver's rank_guard_rule of N = 4-6 is copied unchanged; the GUI explains its stale clause about s >= 3
+    assert dict(o.parameters)["rank_guard_rule"] == cccc_n46.RANK_GUARD_RULE and kkvim_adapter.N46_RULE_NOTE in o.notes
 
 
 def test_grid_above_32_keeps_the_solvers_stop_before_s_2():

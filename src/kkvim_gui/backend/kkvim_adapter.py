@@ -156,6 +156,10 @@ LIMITATIONS = {
     **{route: _cccc_limits(route, module) for route, module in CCCC_CLI.items()},
 }
 CERTIFICATE_DEFAULTS = cccc_n23.CertificateSettings()  # the production defaults (D-075.2), single source
+# kkvim.cccc_n46.RANK_GUARD_RULE (d724680) still ends with «s ≥ 3 — остановка до QR»; the parameter is shown as the solver writes it,
+# with this note for a certified run of N = 4-6 (the solver executes s >= 3 through cccc_n23._continue, kkvim.cccc_n46.D075_NOTE).
+N46_RULE_NOTE = ("Параметр rank_guard_rule решателя N = 4–6 записан решателем без изменений и не упоминает D-075: "
+                 f"{cccc_n46.D075_NOTE}.")
 
 
 def field_role(route: str, status: str, has_field: bool) -> str | None:
@@ -662,6 +666,8 @@ def outcome_from_cccc(request: RunRequest, result) -> RunOutcome:
         notes.append(note)
     if certificate is not None:
         notes.append(certificate["summary"]["text"])
+        if route == ROUTE_CCCC_N46:  # the solver's own record is copied unchanged; only its stale clause is explained here
+            notes.append(N46_RULE_NOTE)
     if not n1_route and request.half_steps >= 2 and max(request.n_x, request.n_y) > CCCC_MODULES[route].S2_GRID_MAX:
         notes.append(f"s ≥ 2 разрешён только при n_x, n_y ≤ {CCCC_MODULES[route].S2_GRID_MAX} (D-065.5, D-068, D-075.5): решатель "
                      "остановился до RN-5 и QR")
