@@ -80,9 +80,9 @@ class StartView(QWidget):
                                         "CC-IMM / SS-M1, N = 1, МППУ → КК-МВИ → Ньютон полушага; RESEARCH / NOT_QUALIFIED")
         self.combined_button.clicked.connect(lambda: self.vkRequested.emit("R12"))
         card.body.addWidget(self.combined_button)
-        self.fem_button = QPushButton("Независимый МКЭ (Морли, линейная пластина Кирхгофа — Лява)…")
+        self.fem_button = QPushButton("Независимый МКЭ (Морли)…")  # the window title of GUI_DESIGN 23; the full text is the tooltip
         self.fem_button.setMinimumHeight(36)
-        self.fem_button.setToolTip("Отдельное окно независимого эталона МКЭ (D-015): scikit-fem, треугольник Морли, SSSS и CCCC, своя "
+        self.fem_button.setToolTip("Линейная пластина Кирхгофа — Лява. Отдельное окно независимого эталона МКЭ (D-015, D-076): scikit-fem, треугольник Морли, SSSS и CCCC, своя "
                                    "сетка, нагрузки и сетки списком, сходимость по сетке, поля, моменты и напряжения; не решатель КК-ВИМ")
         self.fem_button.clicked.connect(self.femRequested)
         card.body.addWidget(self.fem_button)
@@ -127,7 +127,9 @@ class StartView(QWidget):
         left.addStretch(1)
         left_box = QWidget()
         left_box.setLayout(left)
-        left_box.setFixedWidth(340)
+        # 420: the six model buttons keep their whole text at the default font (340 cut the R10, R12 and FEM labels; seen on the
+        # installed build, KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01)
+        left_box.setFixedWidth(420)
         lay.addWidget(left_box)
 
         right = QVBoxLayout()

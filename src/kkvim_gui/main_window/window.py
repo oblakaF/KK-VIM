@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kkvim_gui import placeholders, program_version
+from kkvim_gui import build_info, build_text, placeholders, program_version
 from kkvim_gui.backend import export
 from kkvim_gui.backend.kkvim_adapter import AdapterInputError, check_request
 from kkvim_gui.backend.process import SolverProcess
@@ -169,7 +169,12 @@ class MainWindow(QMainWindow):
             for i, key in enumerate(STATES, start=1):
                 QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.set_state(k))
         backend = "демонстрационные данные (TEST DATA)" if demo else "решатель KK-VIM"
-        bar.addPermanentWidget(label(f"{backend} · версия {program_version()}"))
+        version_label = label(f"{backend} · версия {program_version()} · {build_text()}")
+        info = build_info()
+        if info is not None:  # the full identification of the installed build (build_gui.ps1 stamp)
+            keys = ("git_commit", "git_branch", "git_dirty", "built", "fingerprint", "source", "python")
+            version_label.setToolTip(chr(10).join(f"{k}: {info.get(k)}" for k in keys))
+        bar.addPermanentWidget(version_label)
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self._new_shortcut)
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_project)
