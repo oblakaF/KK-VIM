@@ -23,9 +23,10 @@ Units are SI: lengths in m, E and q in Pa, D in N·m, w in m.
 
 ``python -m kkvim run-ssss`` (explicit N = 1..6, ``kkvim.cli_ssss``) has its own all-or-nothing saving; ``run`` stays as it is.
 ``python -m kkvim run-cccc-n1`` (D-061, ``kkvim.cli_cccc``) is the limited research mode of CCCC, N = 1.
-``python -m kkvim run-cccc-n23`` (D-063, ``kkvim.cli_cccc_n23``) is the limited research mode of CCCC, N = 2-3, half-step s = 1 and, under D-065, s = 2.
+``python -m kkvim run-cccc-n23`` (D-063, ``kkvim.cli_cccc_n23``) is the limited research mode of CCCC, N = 2-3, half-step s = 1 and, under D-065, s = 2;
+s = 3..32 only through the certificate of the run (D-075).
 ``python -m kkvim run-cccc-n46`` (D-067, ``kkvim.cli_cccc_n46``) is the limited research mode of CCCC, N = 4-6, half-step s = 1 and, under D-068,
-s = 2 (n_x, n_y <= 32, after RN-5 and RT-7).
+s = 2 (n_x, n_y <= 32, after RN-5 and RT-7); s = 3..32 only through the certificate of the run (D-075).
 ``python -m kkvim run-fsdt`` and ``run-tsdt`` (D-072, ``kkvim.cli_shear``) are the R8 (Uflyand–Mindlin) and R9 (Reddy) research modes.
 ``python -m kkvim run-nonlinear-cccc-n1`` (D-071, ``kkvim.cli_nonlinear``) is the R11 research mode: physically nonlinear CCCC, N = 1.
 ``python -m kkvim run-vk-n1`` (D-073, ``kkvim.cli_geometric``) is the R10 research mode: von Karman plate (w, F), SS-M1 / CC-M2, N = 1.

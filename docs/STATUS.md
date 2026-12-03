@@ -892,6 +892,17 @@ D-026); идентификатор не переиспользуется (INDEX.
 
 ## Текущая задача
 
+**Отметка 2026-12-03 (R5-V Q4 — D-075, ветка `builder/cccc-certified-continuation`, только локально).** Решение владельца D-075
+(2026-12-03) записано в `docs/DECISIONS.md`. Реализация KK-VIM-CCCC-CERTIFIED-CONTINUATION-IMPLEMENTATION-01:
+- новый модуль `kkvim.cccc_sequence_certificate`: сертификат точной последовательности O4-h этого расчёта (E-1, E-2, E-3, наблюдение E-4),
+  привязка к запуску, лимиты времени и памяти;
+- `kkvim.cccc_n23` и `kkvim.cccc_n46`: s = 3…K ≤ 32 только через этот шлюз, конечный полушаг сертифицируется; s = 1, 2 не изменены;
+- CLI `run-cccc-n23` и `run-cccc-n46`: `--half-steps` 1…32, `--certificate-*`, код 7 — отказ исполнения сертификата.
+
+GUI, R6, D2-воркер, пилоты D-066/D-069, RN-5/RT-7 не менялись. Статус — `RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED`; сходимость не
+утверждается; R5 и Q4 — IN_PROGRESS. Следующее — независимая QA производственной реализации и адресная проверка Reviewer по diff
+(D-075.7). **D1_START = BLOCKED.**
+
 **Отметка 2026-11-28 (R8/R9 — D-072, ветка `builder/r8-r9-shear-workflow`, только локально).** Исследовательская реализация теорий
 пластин со сдвигом по рецензии R8-R9-COMPLETE-SHEAR-DEFORMATION-SCIENTIFIC-REVIEW-01: R8 (FSDT Уфлянда–Миндлина) и R9 (TSDT Редди), N = 1
 (N = 2–3 — research), SSH и CC; CLI `run-fsdt`, `run-tsdt`; эталоны `kkvim_reference.shear_*`; окно GUI «Теории пластин» со сравнением

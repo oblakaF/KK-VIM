@@ -156,11 +156,11 @@ def test_the_history_is_the_record_of_the_solver_bit_for_bit(tmp_path, N):
 def test_the_record_of_the_run(earlier):
     d = document(earlier)
     result = direct()
-    assert d["schema"] == "kkvim.cli.cccc_n46/2" and d["mode"] == "FIXED_HALF_STEPS_RESEARCH"
+    assert d["schema"] == "kkvim.cli.cccc_n46/3" and d["mode"] == "FIXED_HALF_STEPS_RESEARCH"
     assert d["application_status"] == "RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED" and d["status"] == cn.COMPLETED_FIXED_HALF_STEPS
     assert "RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED" in d["scientific_status"] and "D1_START = BLOCKED" in d["scientific_status"]
     assert d["rank_guard_rule"] == cn.RANK_GUARD_RULE and d["half_steps_requested"] == 1 and d["half_steps_completed"] == 1
-    assert d["model"]["boundary"] == "CCCC" and d["model"]["N"] == 5 and d["model"]["decision"] == "D-067, D-068" and d["model"]["orientation"] == cn.ORIENTATION
+    assert d["model"]["boundary"] == "CCCC" and d["model"]["N"] == 5 and d["model"]["decision"] == "D-067, D-068, D-075" and d["model"]["orientation"] == cn.ORIENTATION
     assert d["input"]["N"] == 5 and d["input"]["n_x"] == 16 and d["input"]["n_y"] == 20 and d["input"]["half_steps"] == 1
     assert d["input"]["E"] == {"value": 2.1e11, "unit": "Pa"} and d["D"]["value"] == result.D
     policy = d["numerical_policy"]
@@ -252,7 +252,18 @@ def test_s2_is_written_as_the_last_completed_half_step(tmp_path, N):
     assert float(history[1]["P_hat"]) == second.P_hat and history[0]["rn5_verdict"] == ""
 
 
-def test_s3_stops_before_its_qr_with_the_field_of_s2_as_diagnostic(tmp_path):
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
+
+
+def test_s3_stops_before_its_qr_with_the_field_of_s2_as_diagnostic(tmp_path, monkeypatch):
+    refuse_the_gate(monkeypatch)  # D-075.3: the certificate of this run not established
     assert cli.main(command(tmp_path, N=4, half_steps=3, **smallest(4))) == 6
     assert names(tmp_path) == ["factors.csv", "field_diagnostic.csv", "history.csv", "result.json"]
     d = document(tmp_path)
@@ -301,7 +312,8 @@ def test_every_status_has_its_exit_code_and_note():
     assert set(cli_cccc_n46.EXIT_CODES) == set(cn.STATUSES) == set(cli_cccc_n46.STATUS_NOTES)
     assert n23.STOPPED_ETA_GUARD not in cli_cccc_n46.EXIT_CODES
     assert {cli_cccc_n46.EXIT_CODES[s] for s in set(cn.STATUSES) - {cn.COMPLETED_FIXED_HALF_STEPS, cn.NOT_EXECUTED_OUTSIDE_DOMAIN, cn.ERROR_INPUT,
-                                                                    cn.ERROR_NONFINITE}} == {6}
+                                                                    cn.ERROR_NONFINITE, cn.CERTIFICATE_EXECUTION_FAILURE}} == {6}
+    assert cli_cccc_n46.EXIT_CODES[cn.CERTIFICATE_EXECUTION_FAILURE] == 7
     assert cli_cccc_n46.EXIT_CODES[cn.NOT_EXECUTED_OUTSIDE_DOMAIN] == 2 and cli_cccc_n46.EXIT_CODES[cn.ERROR_INPUT] == 3
     assert cli_cccc_n46.EXIT_CODES[cn.COMPLETED_FIXED_HALF_STEPS] == 0
 
@@ -316,8 +328,8 @@ def test_a_refused_input_in_an_empty_folder_writes_only_its_record(tmp_path, cha
     assert names(tmp_path) == ["result.json"] and document(tmp_path)["status"] == status and document(tmp_path)["field"] is None
 
 
-def test_half_steps_outside_one_to_eight_are_refused(tmp_path):
-    assert cli.main(command(tmp_path / "a", half_steps=9)) == 2 and document(tmp_path / "a")["status"] == cn.NOT_EXECUTED_OUTSIDE_DOMAIN
+def test_half_steps_outside_one_to_thirty_two_are_refused(tmp_path):
+    assert cli.main(command(tmp_path / "a", half_steps=33)) == 2 and document(tmp_path / "a")["status"] == cn.NOT_EXECUTED_OUTSIDE_DOMAIN
     assert cli.main(command(tmp_path / "b", half_steps=0)) == 2
 
 
@@ -381,7 +393,7 @@ def test_an_interrupted_replacement_restores_the_earlier_set(earlier, monkeypatc
 
 
 def test_ctrl_c_during_the_calculation_is_exit_130(earlier, monkeypatch, capsys):
-    def interrupt(*args):
+    def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cn, "run_cccc_n46_physical", interrupt)
@@ -441,7 +453,7 @@ def test_the_other_cccc_commands_still_run(tmp_path):
     assert cli.main(["run-cccc-n1", *plate, "--half-steps", "2", "--out", str(tmp_path / "n1")]) == cli.EXIT_CONVERGED
     assert document(tmp_path / "n1")["schema"] == "kkvim.cli.cccc_n1/1"
     assert cli.main(["run-cccc-n23", "--N", "3", *plate, "--half-steps", "1", "--out", str(tmp_path / "n23")]) == cli.EXIT_CONVERGED
-    assert document(tmp_path / "n23")["schema"] == "kkvim.cli.cccc_n23/2"
+    assert document(tmp_path / "n23")["schema"] == "kkvim.cli.cccc_n23/3"
     assert cli.main(["run-cccc-n23", "--N", "4", *plate, "--half-steps", "1", "--out", str(tmp_path / "n23x")]) == cli.EXIT_USAGE
 
 
