@@ -539,4 +539,3 @@ class ApproximationWindow(QMainWindow):
             QMessageBox.warning(self, "Отчёт не создан", str(exc))
             return None
         return {"folder": folder, "pdf": folder / "report.pdf", "manifest": folder / "manifest.json"}
-
