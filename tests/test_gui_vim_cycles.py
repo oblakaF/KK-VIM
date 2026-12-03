@@ -172,15 +172,15 @@ def test_cccc_n1_uses_the_stored_alpha_and_the_d2_reference():
     assert vim_cycles.cycle_table(o).reference_reason.startswith("МКР D2 для этого расчёта не выбран")
 
 
-def test_cccc_n2_has_at_most_vim_1():
+def test_cccc_n2_with_two_half_steps_has_only_cycle_1():
     request = cccc_request(2, 2, b="1,4")
     o = kkvim_adapter.execute(request)
     assert (o.solver, o.status, o.s) == ("CCCC-N23", "COMPLETED_FIXED_HALF_STEPS", 2)  # RN-5/RT-7 passed (32 x 32)
     t = vim_cycles.cycle_table(o)
     assert [c.k for c in t.cycles if c.available] == [1] and t.cycles[0].on_graph
     assert not t.criterion_met and o.mark.startswith("RESEARCH_ONLY")
-    for c in t.cycles[1:]:
-        assert not c.available and c.w_m is None and "допускает не более s = 2" in c.reason and "RN-5/RT-7" in c.reason
+    for c in t.cycles[1:]:  # K = 2 asked for: s = 4, 6 were not executed and nothing is put in their place
+        assert not c.available and c.w_m is None and "не выполнялся" in c.reason
 
 
 def test_csv_rows_are_the_table_records(case_a, tmp_path):

@@ -60,7 +60,10 @@ def save_and_open(tmp_path, state, name="p"):
 
 def test_schema_covers_every_setup_field():
     # version 1 keys plus the comparison choices of version 2 ("setup.comparison"): every field of the form is saved
-    assert project_file.SETUP_KEYS + project_file.COMPARISON_KEYS == tuple(f.name for f in fields(SetupState))
+    # and the certificate parameters of D-075.2 ("setup.certificate": bits, time_limit_s, memory_limit_mb)
+    assert project_file.SETUP_KEYS + project_file.COMPARISON_KEYS + ("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb") == tuple(
+        f.name for f in fields(SetupState))
+    assert "certificate" in project_file.OPTIONAL_SETUP_KEYS and project_file.CERTIFICATE_KEYS == ("bits", "time_limit_s", "memory_limit_mb")
 
 
 @pytest.mark.parametrize("name", sorted(CONFIGS))
@@ -192,9 +195,9 @@ def test_every_defective_document_is_refused_with_its_reason(name):
 
 def test_cccc_half_steps_beyond_the_route_are_refused():
     doc = document(CONFIGS["cccc_n3_s2_guarded"])
-    doc["setup"]["cccc_half_steps"] = 3  # s >= 3 is not offered for N = 2-6
-    doc["run_config"]["method"]["half_steps"] = 3
-    with pytest.raises(ProjectError, match="число полушагов 3 не предусмотрено"):
+    doc["setup"]["cccc_half_steps"] = 33  # K <= 32 for N = 2-6 (D-075.5)
+    doc["run_config"]["method"]["half_steps"] = 33
+    with pytest.raises(ProjectError, match="число полушагов 33 не предусмотрено"):
         project_file.loads(json.dumps(doc))
 
 

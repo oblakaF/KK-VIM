@@ -142,7 +142,7 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
         versions=doc["program"].get("versions", {}), route=doc["model"].get("route", request.route or ""),
         field_role=role, requested_completed=bool(res.get("requested_run_completed")),
         s_requested=res.get("half_steps", {}).get("requested"), decisions=tuple(doc["model"].get("decisions", ())),
-        limitations=tuple(doc.get("limitations", ())))
+        limitations=tuple(doc.get("limitations", ())), certificate=doc.get("sequence_certificate"))
 
 
 def _load_cli(folder: Path) -> RunOutcome:
@@ -166,16 +166,38 @@ def _load_cli(folder: Path) -> RunOutcome:
     s = doc.get("half_steps") or doc.get("half_steps_completed") or field.get("half_step") or 0
     if isinstance(s, dict):
         s = s.get("completed", 0)
+    certificate = _cli_certificate(doc)
+    notes = (f"Открыта папка CLI: {folder} (значения прочитаны, не пересчитаны)",)
+    if certificate is not None:
+        notes += (certificate["summary"]["text"],)
     return RunOutcome(
         origin=ORIGIN_SOLVER, request=request, solver=str(doc.get("schema", "kkvim CLI")), call="kkvim CLI (saved)",
         status=status, reason=doc.get("reason") or "", error=doc.get("error"),
-        stop_kind="error" if status.startswith("ERROR") else ("met" if status == "CONVERGED" else "none"),
+        stop_kind=("error" if status.startswith("ERROR") or status == "CERTIFICATE_EXECUTION_FAILURE"
+                   else ("met" if status == "CONVERGED" else "none")),
         stop_text=doc.get("status_note") or status, science_kind="success" if role == "accepted" else "warning",
         science_text=(model.get("acceptance") or mark or ""), mark=None if role == "accepted" else mark,
         D=_value(doc["D"]), x=frozen_copy(x), y=frozen_copy(y), w=frozen_copy(W),
         w_bar=frozen_copy(B if B is not None else W * 0.0), s=int(s), columns=columns, history=history,
-        notes=(f"Открыта папка CLI: {folder} (значения прочитаны, не пересчитаны)",), route=request.route or "",
-        field_role=role, requested_completed=role != "diagnostic")
+        notes=notes, route=request.route or "", field_role=role, requested_completed=role != "diagnostic", certificate=certificate)
+
+
+def _cli_certificate(doc: dict) -> dict | None:
+    """The D-075 certificate record of a CLI folder (``run-cccc-n23`` / ``run-cccc-n46``, schema /3, K >= 3) as saved, or None."""
+    document, timing = doc.get("sequence_certificate"), doc.get("timing")
+    if not isinstance(document, dict):
+        return None
+    timing = timing if isinstance(timing, dict) else {}
+    failure = document.get("failure") or {}
+    settings = document.get("settings") or {}
+    summary = {"outcome": document.get("outcome"), "certified_rows": document.get("certified_rows", 0),
+               "rows": len(document.get("rows") or []), "failure_kind": failure.get("kind"), "failure_reason": failure.get("reason"),
+               "bits_P": settings.get("bits"), "certificate_s": timing.get("certificate_s"),
+               "binary64_s_total": timing.get("binary64_s_total"), "peak_memory_mb": timing.get("certificate_peak_memory_mb")}
+    summary["text"] = (f"Сертификат D-075 (сохранён): {summary['outcome']}; строк CERTIFIED {summary['certified_rows']} из {summary['rows']}; "
+                       f"P = {summary['bits_P']} бит; время сертификата {summary['certificate_s']} с, binary64 {summary['binary64_s_total']} с"
+                       + (f"; отказ исполнения {failure.get('kind')}: {failure.get('reason')}" if failure else ""))
+    return {"document": document, "timing": timing, "summary": summary}
 
 
 def saved_record(outcome: RunOutcome, folder, run_id: int = 0):

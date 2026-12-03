@@ -23,11 +23,14 @@ ROUTE_R3 = "ssss_r3"  # SSSS, N = 1: kkvim.rectangle_run.run_rectangle_physical 
 ROUTE_R4 = "ssss_r4"  # SSSS, N = 2-3: kkvim.coupled_run.run_coupled (R4, D-047, D-048)
 ROUTE_SSSS_N46 = "ssss_n46"  # SSSS, N = 4-6: kkvim.research_ssss.run_research, explicit research only (D-056.7, D-060)
 ROUTE_CCCC_N1 = "cccc_n1"  # CCCC, N = 1: kkvim.cccc_n1, fixed half-steps s = 1...8 (D-061)
-ROUTE_CCCC_N23 = "cccc_n23"  # CCCC, N = 2-3: kkvim.cccc_n23, s = 1 and guarded s = 2 (D-063, D-065)
-ROUTE_CCCC_N46 = "cccc_n46"  # CCCC, N = 4-6: kkvim.cccc_n46, s = 1 and guarded s = 2 (D-067, D-068)
+ROUTE_CCCC_N23 = "cccc_n23"  # CCCC, N = 2-3: kkvim.cccc_n23, s = 1, guarded s = 2 (D-063, D-065), certified s = 3...32 (D-075)
+ROUTE_CCCC_N46 = "cccc_n46"  # CCCC, N = 4-6: kkvim.cccc_n46, s = 1, guarded s = 2 (D-067, D-068), certified s = 3...32 (D-075)
 CCCC_ROUTES = (ROUTE_CCCC_N1, ROUTE_CCCC_N23, ROUTE_CCCC_N46)
 N_ALL = (1, 2, 3, 4, 5, 6)
-CCCC_HALF_STEPS = {ROUTE_CCCC_N1: tuple(range(1, 9)), ROUTE_CCCC_N23: (1, 2), ROUTE_CCCC_N46: (1, 2)}  # s >= 3 is not offered
+# CCCC: N = 1 — s = 1...8 (D-061); N = 2-6 — K = 1...32 (D-075.5; s >= 3 only through the certificate of the exact sequence of the run,
+# which the solver itself computes and checks; for a grid above 32 the solver keeps its stop before the QR that would open s = 2)
+CCCC_HALF_STEPS = {ROUTE_CCCC_N1: tuple(range(1, 9)), ROUTE_CCCC_N23: tuple(range(1, 33)), ROUTE_CCCC_N46: tuple(range(1, 33))}
+CERTIFIED_FROM = 3  # D-075: the half-steps s >= 3 of CCCC N = 2-6 exist only through the certificate of the run
 
 
 def route_of(supports: str, N: int) -> str | None:
@@ -66,10 +69,20 @@ class RunRequest:
     half_steps: int | None = None  # R4: limit or fixed number; SSSS N = 4-6 and CCCC: the exact number of half-steps
     # SSSS, N = 4-6: computed only when the research route is selected explicitly (D-056.7, D-060)
     ssss_research: bool = False
+    # CCCC, N = 2-6, K >= 3: the engineering parameters of the certificate of D-075.2 (level V; fixed before the run and written into
+    # the result). None = the production default of ``kkvim.cccc_sequence_certificate.CertificateSettings``.
+    cert_bits: int | None = None
+    cert_time_limit_s: float | None = None
+    cert_memory_limit_mb: float | None = None
 
     @property
     def route(self) -> str | None:
         return route_of(self.supports, self.N)
+
+    @property
+    def certified(self) -> bool:
+        """True if the run asks for s >= 3 of CCCC N = 2-6: the certified continuation of D-075."""
+        return self.route in (ROUTE_CCCC_N23, ROUTE_CCCC_N46) and isinstance(self.half_steps, int) and self.half_steps >= CERTIFIED_FROM
 
     @property
     def research_mode(self) -> bool:

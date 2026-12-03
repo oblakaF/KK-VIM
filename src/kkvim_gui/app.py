@@ -19,7 +19,9 @@ Options:
                        expect_series_status, expect_d2_points; failure checks of the check harness only:
                        d2_command (argv of an unavailable D2 worker), kill_solver_point (k: kill the KK-VIM process of
                        series point k, an abnormal termination), stop_d2_point (k: press «Стоп» while D2 of point k
-                       runs); every process started is checked to be gone at the end ("processes_left")
+                       runs); every process started is checked to be gone at the end ("processes_left");
+                       CCCC N = 2-6 with half_steps 3...32 (D-075): optional cert_bits, cert_time_limit_s,
+                       cert_memory_limit_mb (the engineering parameters of the certificate, typed into the form)
 Options for design review (do not change saved settings):
   --theme light|dark   start with this theme
   --state start|setup|running|finished
@@ -1124,6 +1126,9 @@ def type_case(model, case):
         model.set_text("q_series", "; ".join(repr(float(q)) for q in case["series"]))
     if case["supports"] == "CCCC":
         model.set_choice(cccc_half_steps=int(case["half_steps"]))
+        for key, kind in (("cert_bits", int), ("cert_time_limit_s", float), ("cert_memory_limit_mb", float)):
+            if key in case:  # the certificate parameters of D-075.2, only if the case sets them
+                model.set_choice(**{key: kind(case[key])})
         if "d2" in case:
             model.set_choice(with_d2=bool(case["d2"]))
     else:

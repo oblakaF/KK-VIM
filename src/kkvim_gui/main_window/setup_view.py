@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -152,8 +153,14 @@ R46_NOTE = (
 CCCC_NOTE = (
     f"CCCC — только исследование: {RESEARCH_MARK}. N = 1 — фиксированные полушаги s = 1…8 (D-061); N = 2–3 и 4–6 — "
     f"полушаг s = 1, полушаг s = 2 только при n_x, n_y ≤ {CAPABILITIES['cccc_s2_grid_max']} после сертификатов RN-5 и RT-7 "
-    "этого расчёта (D-065, D-068). Проверки выполняет решатель: при отказе сертификата — защитная остановка, поле s = 1 "
-    "сохраняется только как диагностика. s ≥ 3 не исполняется. По умолчанию — s = 1.")
+    "этого расчёта (D-065, D-068), полушаги s = 3…32 — только по сертификату точной последовательности этого расчёта (D-075). "
+    "Проверки выполняет решатель: при отказе — защитная остановка или отказ исполнения сертификата, поле последнего "
+    "завершённого полушага сохраняется только как диагностика. По умолчанию — s = 1.")
+CERT_TITLE = "Сертификат D-075 (s ≥ 3; инженерные параметры D-075.2)"
+CERT_NOTE = ("Сертификат точной последовательности вычисляет решатель для каждого расчёта с s ≥ 3: привязка, E-1 и E-2 до каждого QR, "
+             "E-3 после него, конечный полушаг сертифицируется. P и пределы фиксируются до запуска и записываются в результат; "
+             "по умолчанию — значения производственного решателя. Повтор с другими значениями — новый расчёт. Отказ сертификата "
+             "не доказывает потерю ранга; RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED.")
 SSSS_RESEARCH_TEXT = "Исследовательский режим N = 4–6 (RESEARCH_ONLY, D-056.7)"
 CCCC_STEPS_TEXT = "Полушагов (ровно)"
 RESEARCH_TEXT = "Исследовательское продолжение через QR (D-048.5)"
@@ -465,8 +472,9 @@ class SetupView(QWidget):
         self._fill_cccc_steps(st.N if st.supports == "CCCC" else 1, st.cccc_half_steps)
         self.cccc_half_steps.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cccc_half_steps.setMinimumContentsLength(16)
-        self.cccc_half_steps.setToolTip("Точное число полушагов CCCC: N = 1 — 1…8; N = 2–6 — 1 или 2 (s = 2 только после RN-5 "
-                                        "и RT-7 этого расчёта, на сетках до 32 × 32). По умолчанию 1; сбрасывается при смене N")
+        self.cccc_half_steps.setToolTip("Точное число полушагов CCCC: N = 1 — 1…8; N = 2–6 — 1…32 (s = 2 только после RN-5 "
+                                        "и RT-7 этого расчёта, s ≥ 3 — только по сертификату D-075 этого расчёта; на сетках до "
+                                        "32 × 32). По умолчанию 1; сбрасывается при смене N")
         self.half_steps = UnitField(t["half_steps"])
         self.half_steps.setToolTip(f"Предел полушагов; не больше s_max = {R4_FIXED['s_max']} (D-048.3). В режиме "
                                    "фиксированного числа — точное число полушагов")
@@ -534,6 +542,7 @@ class SetupView(QWidget):
         method.body.addWidget(self.grid_note)
         self.diagnostic_note = label(DIAGNOSTIC_NOTE, "secondary", wrap=True)
         method.body.addWidget(self.diagnostic_note)
+        method.body.addWidget(self._certificate_box(st))
         self.advanced_toggle = self._toggle(ADVANCED_TITLE)
         self.advanced_box = QWidget()
         advanced_lay = QVBoxLayout(self.advanced_box)
@@ -689,6 +698,53 @@ class SetupView(QWidget):
         self.model.changed.connect(self.refresh)
         self.refresh()
 
+    # «Сертификат D-075» (KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01) -----------------------------------------------------
+    def _certificate_box(self, st):
+        """P, time and memory limits of the certificate of s >= 3 (D-075.2); shown only for a certified request."""
+        self.cert_box = QWidget()
+        lay = QVBoxLayout(self.cert_box)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(label(CERT_TITLE, "fieldLabel"))
+        row = QHBoxLayout()
+        self.cert_bits = QSpinBox()
+        self.cert_bits.setRange(1, 1_000_000)
+        self.cert_bits.setValue(st.cert_bits)
+        self.cert_bits.setSuffix(" бит")
+        self.cert_bits.setToolTip(f"P — точность центров сертификата, бит; по умолчанию {CAPABILITIES['cccc_certificate_defaults'].bits}")
+        self.cert_time = QDoubleSpinBox()
+        self.cert_time.setDecimals(1)
+        self.cert_time.setRange(0.1, 1e7)
+        self.cert_time.setValue(st.cert_time_limit_s)
+        self.cert_time.setSuffix(" с")
+        self.cert_time.setToolTip("Предел времени сертификата одного расчёта; превышение — отказ исполнения (TIME_LIMIT)")
+        self.cert_memory = QDoubleSpinBox()
+        self.cert_memory.setDecimals(0)
+        self.cert_memory.setRange(1, 1e7)
+        self.cert_memory.setValue(st.cert_memory_limit_mb)
+        self.cert_memory.setSuffix(" МБ")
+        self.cert_memory.setToolTip("Предел пиковой памяти процесса; превышение — отказ исполнения (MEMORY_LIMIT)")
+        for text, w in (("P", self.cert_bits), ("Время", self.cert_time), ("Память", self.cert_memory)):
+            row.addWidget(label(text, "secondary"))
+            row.addWidget(w)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addWidget(label(CERT_NOTE, "secondary", wrap=True))
+        self.cert_bits.valueChanged.connect(lambda v: self.model.set_choice(cert_bits=int(v)))
+        self.cert_time.valueChanged.connect(lambda v: self.model.set_choice(cert_time_limit_s=float(v)))
+        self.cert_memory.valueChanged.connect(lambda v: self.model.set_choice(cert_memory_limit_mb=float(v)))
+        self.cert_box.setVisible(st.certified)
+        return self.cert_box
+
+    def _show_certificate(self, st):
+        self.cert_box.setVisible(st.certified and not self.preview)
+        for spin, value in ((self.cert_bits, st.cert_bits), (self.cert_time, st.cert_time_limit_s),
+                            (self.cert_memory, st.cert_memory_limit_mb)):
+            if spin.value() != value:
+                spin.blockSignals(True)
+                spin.setValue(value)
+                spin.blockSignals(False)
+
     # «Приближения VIM-N» (GUI-VIM-N16-COMPARISON-01) ------------------------------------------------------------------
     def _approximations_card(self, st):
         card = Card(APPROX_TITLE)
@@ -738,7 +794,7 @@ class SetupView(QWidget):
         self.cmp_s1.currentIndexChanged.connect(lambda i: self.model.set_choice(cmp_cccc_s1=self.cmp_s1.itemData(i)))
         self.cmp_s26 = QComboBox()
         for v in CCCC_HALF_STEPS["cccc_n23"]:
-            self.cmp_s26.addItem(f"s = {v}" + (" (после RN-5, RT-7)" if v == 2 else ""), v)
+            self.cmp_s26.addItem(f"s = {v}" + (" (после RN-5, RT-7)" if v == 2 else " (сертификат D-075)" if v >= 3 else ""), v)
         self.cmp_s26.setCurrentIndex(self.cmp_s26.findData(st.cmp_cccc_s26))
         self.cmp_s26.currentIndexChanged.connect(lambda i: self.model.set_choice(cmp_cccc_s26=self.cmp_s26.itemData(i)))
         self.cmp_fem = QCheckBox("Рассчитать также независимый МКЭ (Морли, scikit-fem) при каждой нагрузке")
@@ -759,7 +815,8 @@ class SetupView(QWidget):
                 ("r46_steps", f"SSSS, VIM-4–6: полушагов ровно (область D-056.7: ≤ {CAPABILITIES['ssss_research_s_max']})",
                  self.cmp_r46_steps),
                 ("s1", "CCCC, VIM-1: полушагов ровно (D-061: 1…8)", self.cmp_s1),
-                ("s26", "CCCC, VIM-2–6: полушагов ровно (D-065, D-068: 1 или 2)", self.cmp_s26),
+                ("s26", "CCCC, VIM-2–6: полушагов ровно (D-065, D-068, D-075: 1…32; s ≥ 3 — по сертификату, сетка ≤ 32)",
+                 self.cmp_s26),
                 ("fem", "Независимый МКЭ (живой расчёт)", self.cmp_fem),
                 ("fem_mesh", "Сетка МКЭ m × m ячеек (своя, не сетка МКР; чётное m — центр в вершине)", self.cmp_fem_mesh))):
             cell = QWidget()
@@ -928,6 +985,7 @@ class SetupView(QWidget):
         self._show_load(st)
         self._show_display(st)
         self._show_approximations(st)
+        self._show_certificate(st)
         if self._n_supports != st.supports:  # the N items name the route of the selected supports
             self._n_supports = st.supports
             for i, n in enumerate(N_VALUES):
@@ -1106,7 +1164,8 @@ class SetupView(QWidget):
             b.setEnabled(not locked and not (self.preview and key == "CCCC"))
         for w in (self.theory, self.N, self.load_uniform, self.strict, self.research, self.transform, self.ssss_research,
                   self.cccc_half_steps, self.load_mode, self.d2, self.series_button, self.compare, self.cmp_r4_mode,
-                  self.cmp_r4_steps, self.cmp_research, self.cmp_r46_steps, self.cmp_s1, self.cmp_s26, self.cmp_fem, self.cmp_fem_mesh):
+                  self.cmp_r4_steps, self.cmp_research, self.cmp_r46_steps, self.cmp_s1, self.cmp_s26, self.cmp_fem, self.cmp_fem_mesh,
+                  self.cert_bits, self.cert_time, self.cert_memory):
             w.setEnabled(not locked)
         self.research_rule.setEnabled(not locked and self.model.state.research)
         self._show_display(self.model.state)

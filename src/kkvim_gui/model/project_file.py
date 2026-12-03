@@ -14,6 +14,11 @@ the selected N and the explicit route budgets of ``SetupState``). A setup whose 
 defaults is written exactly as before (version 1, no "comparison"), so older files and older programs are unaffected;
 both versions are read (version 1: the comparison choices take their defaults).
 
+KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01 (D-075, D-077): the CCCC half-steps offered for N = 2–6 are 1…32 (``cccc_half_steps`` and
+``comparison.cmp_cccc_s26``), and the optional "setup.certificate" {"bits", "time_limit_s", "memory_limit_mb"} holds the
+engineering parameters of the certificate of s >= 3 (D-075.2). It is written only when they differ from the production defaults
+and read as those defaults when absent, so every earlier file stays valid and is written back unchanged.
+
 - The entered texts and units are kept unchanged (GUI_DESIGN.md, 11.1-11.2): opening a project gives exactly the
   SetupState that was saved, hence the same RunRequest (``to_request``) and series requests (``to_series_requests``).
 - No results: a project never holds fields, histories or reference values (those are the run packages of
@@ -52,8 +57,10 @@ TOP_KEYS = ("format", "schema_version", "project", "setup", "run_config")
 PROJECT_KEYS = ("name", "created", "modified", "program_version")
 SETUP_KEYS = ("texts", "units", "supports", "theory", "N", "r4_mode", "transform", "strict", "ssss_research",
               "cccc_half_steps", "load_mode", "with_d2", "with_fd_ssss", "display")
-# KK-VIM-LIVE-LINEAR-COMPARISON-01: written only when chosen, read as False when absent, so every earlier file stays valid
-OPTIONAL_SETUP_KEYS = ("with_fd_ssss",)
+# KK-VIM-LIVE-LINEAR-COMPARISON-01: written only when chosen, read as False when absent, so every earlier file stays valid;
+# "certificate" (D-075.2): written only when it differs from the production defaults, read as those defaults when absent
+OPTIONAL_SETUP_KEYS = ("with_fd_ssss", "certificate")
+CERTIFICATE_KEYS = ("bits", "time_limit_s", "memory_limit_mb")
 COMPARISON_KEYS = ("compare", "approximations", "cmp_r4_mode", "cmp_r4_half_steps", "cmp_ssss_research", "cmp_r46_half_steps",
                    "cmp_cccc_s1", "cmp_cccc_s26", "cmp_fem", "cmp_fem_mesh")
 UNIT_KEYS = tuple(key for key, spec in FIELDS.items() if spec.units)
@@ -82,6 +89,7 @@ def setup_document(state):
         "cccc_half_steps": state.cccc_half_steps, "load_mode": state.load_mode, "with_d2": state.with_d2,
         "display": [key for key in DISPLAY_KEYS if key in state.display],
         **({"with_fd_ssss": True} if state.with_fd_ssss else {}),
+        **({"certificate": state.certificate_choice()} if not state.certificate_default else {}),
         **({"comparison": comparison_document(state)} if comparison_used(state) else {}),
     }
 
@@ -217,11 +225,26 @@ def _comparison(value):
     return out
 
 
+def _certificate(value):
+    """The certificate parameters of "setup.certificate" (D-075.2): a whole P >= 1 and finite limits > 0."""
+    c = _object(value, "setup.certificate", CERTIFICATE_KEYS)
+    bits = _integer(c["bits"], "setup.certificate.bits")
+    if bits < 1:
+        raise ProjectError("«setup.certificate.bits»: нужно целое число бит не меньше 1.")
+    out = {"cert_bits": bits}
+    for key, name in (("time_limit_s", "cert_time_limit_s"), ("memory_limit_mb", "cert_memory_limit_mb")):
+        v = c[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+            raise ProjectError(f"«setup.certificate.{key}»: нужно конечное число больше нуля.")
+        out[name] = float(v)
+    return out
+
+
 def _state(setup, version=1):
     """SetupState of the "setup" entry, with every value and every rule of the form checked."""
     present = setup if isinstance(setup, dict) else {}
     _object(setup, "setup", tuple(k for k in SETUP_KEYS if k not in OPTIONAL_SETUP_KEYS or k in present)
-            + (("comparison",) if version >= 2 else ()))
+            + (("comparison",) if version >= 2 else ()) + (("certificate",) if "certificate" in present else ()))
     texts = _object(setup["texts"], "setup.texts", tuple(FIELDS))
     for key in FIELDS:
         _string(texts[key], f"setup.texts.{key}")
@@ -244,6 +267,7 @@ def _state(setup, version=1):
         with_fd_ssss=_flag(setup.get("with_fd_ssss", False), "setup.with_fd_ssss"),
         display=_display(setup["display"]),
         **(_comparison(setup["comparison"]) if version >= 2 else {}),
+        **(_certificate(setup["certificate"]) if "certificate" in present else {}),
     )
     # The rules of the form: a research choice belongs to its own route only and is reset with N and the supports
     # (D-048.5, D-056.7), so a file with a research choice for another route was not saved by the program.

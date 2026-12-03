@@ -202,3 +202,38 @@ def test_report_text_names_only_the_references_of_the_comparison():
 
     source = inspect.getsource(an.ApproximationWindow.build_report)
     assert "Навье, D2 (CCCC) и МКР SSSS" not in source and "d.fd_name" in source
+
+
+# --- KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01: the certified CCCC continuation of D-075 in the comparison (D-077) -----------
+
+def test_cccc_comparison_with_certified_continuation(main, qtbot):
+    m = main.setup_model
+    m.set_choice(supports="CCCC")
+    plate(m, "12")
+    m.set_choice(compare=True, approximations={1, 2, 4}, cmp_cccc_s1=4, cmp_cccc_s26=4)
+    assert main.setup_model.state.certified
+    series = main._start_run()
+    finish(main, qtbot)
+    data = approximation_data(series, main.runs)
+    runs = {p.N: main.runs.get(p.run_id) for p in data.points}
+    for N in (2, 4):  # s = 3, 4 through the solver's certificate of each run, production defaults
+        o = runs[N].outcome
+        assert o.status == "COMPLETED_FIXED_HALF_STEPS" and o.s == 4 and o.certificate["summary"]["outcome"] == "CERTIFIED"
+        assert data.at(N, 1000.0).on_curve and data.at(N, 1000.0).budget.endswith("P = 2000 бит)")
+    assert runs[1].outcome.certificate is None and data.at(1, 1000.0).on_curve
+    assert data.d2 and data.d2_at(1000.0) is not None and len(InlineFD.created) == 1
+
+
+def test_uncertified_run_is_not_a_point_of_the_comparison(main, qtbot):
+    m = main.setup_model
+    m.set_choice(supports="CCCC")
+    plate(m, "12")
+    m.set_choice(with_d2=False, compare=True, approximations={1, 2}, cmp_cccc_s1=3, cmp_cccc_s26=3, cert_bits=32)
+    series = main._start_run()
+    finish(main, qtbot)
+    data = approximation_data(series, main.runs)
+    failed = data.at(2, 1000.0)
+    o = main.runs.get(failed.run_id).outcome
+    assert o.status == "CERTIFICATE_EXECUTION_FAILURE" and o.field_role == "diagnostic"
+    assert not failed.on_curve and failed.w_m is None and data.curve(2) == []
+    assert data.at(1, 1000.0).on_curve  # N = 1 has no certificate and is unaffected

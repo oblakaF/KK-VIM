@@ -17,7 +17,9 @@ its own request, check, process, outcome, statuses and references. The routes ke
   continuation only when chosen explicitly) and the limit / number of half-steps chosen here;
 - SSSS N = 4–6: research only (D-056.7) — computed only with the explicit research choice and the exact number of
   half-steps chosen here, inside the studied domain (the solver's own ``domain_refusal`` decides);
-- CCCC N = 1: s = 1…8 (D-061); CCCC N = 2–6: s = 1 or the guarded s = 2 (D-065, D-068; RN-5, RT-7 of the run).
+- CCCC N = 1: s = 1…8 (D-061); CCCC N = 2–6: K = 1…32 — s = 2 after RN-5 and RT-7 of the run (D-065, D-068), s = 3…K only
+  through the solver's certificate of the exact sequence of the run (D-075; the certificate parameters of the form). A
+  protective stop or an execution failure of the certificate leaves a diagnostic field: such a run is never a point of a curve.
 
 Different admissible budgets are separate explicit choices (CCCC: one for N = 1, one for N = 2–6; SSSS: R4 and N = 4–6);
 nothing is changed silently: a request outside its route's domain is refused with the solver's reason before any run.
@@ -34,7 +36,7 @@ COMPARISON_MAX = 60  # runs of one comparison (approximations x loads); every ru
 R4_HALF_STEPS_MAX = DEFAULTS["half_steps"]  # s_max of R4 (D-048.3), from kkvim
 R46_HALF_STEPS_MAX = CAPABILITIES["ssss_research_s_max"]  # the study of N = 4-6 computed s <= 40 (D-056.7), from kkvim
 CCCC_S1 = CCCC_HALF_STEPS[ROUTE_CCCC_N1]  # 1…8
-CCCC_S26 = CCCC_HALF_STEPS["cccc_n23"]  # 1, 2
+CCCC_S26 = CCCC_HALF_STEPS["cccc_n23"]  # 1…32 (D-075.5)
 OWNER_NOTE = ("VIM-N — приближение с N членами разделённого представления (D-003; P81, с. 367, опр. 1–2); s — выполненные "
               "координатные полушаги, k = ⌊s/2⌋ — завершённые полные циклы (D-030). Каждое выбранное VIM-N — отдельный расчёт "
               "со своим N по своему маршруту; более поздний цикл расчёта N = 1 приближением VIM-2 или VIM-3 не является")
@@ -115,7 +117,8 @@ def _describe(state, N):
                 f"ровно s = {state.cmp_r46_half_steps} (область D-056.7: s ≤ {R46_HALF_STEPS_MAX})", state.cmp_r46_half_steps,
                 "exact", "RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED (D-056.7, D-060)", True)
     s = state.cmp_cccc_s1 if N == 1 else state.cmp_cccc_s26
-    guard = "" if N == 1 else (" (после RN-5 и RT-7 этого расчёта)" if s == 2 else "")
+    guard = "" if N == 1 else (" (после RN-5 и RT-7 этого расчёта)" if s == 2 else
+                               f" (s ≥ 3 — по сертификату D-075 этого расчёта, P = {state.cert_bits} бит)" if s >= 3 else "")
     return (f"CCCC, исследование, {info.get('solver', '')}", f"ровно s = {s}{guard}", s, "exact",
             "RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED (" + ", ".join(info.get("decisions", ())) + ")", True)
 
@@ -317,4 +320,3 @@ def approximation_data(series, manager) -> ApproxData:
                       grid=(first.n_x, first.n_y), loads=series.loads, approximations=series.approximations,
                       points=tuple(points), navier=series.navier, d2=d2_requested, fem=dict(getattr(series, "fem", {}) or {}),
                       fem_mesh=(series.snapshot.cmp_fem_mesh,) * 2 if getattr(series.snapshot, "cmp_fem", False) else None)
-

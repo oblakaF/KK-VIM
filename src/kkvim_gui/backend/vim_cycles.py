@@ -185,7 +185,7 @@ def cycle_table(outcome, navier=None, d2=None) -> CycleTable:
         if row is None and limit is not None and s > limit:
             return CycleValue(k, s, name, direction, False, False, None, None,
                               f"маршрут {outcome.solver} (N = {r.N}) допускает не более s = {limit}"
-                              + (" (защиты RN-5/RT-7; s ≥ 3 не предлагается)" if r.N >= 2 else "")
+                              + (" (D-075.5: K ≤ 32)" if r.N >= 2 else " (D-061)")
                               + f": состояние s = {s} не вычисляется и не подставляется")
         if row is None:
             return CycleValue(k, s, name, direction, False, False, None, None,

@@ -18,8 +18,11 @@ Method parameters (from kkvim, the single source of their defaults):
   A change of N resets the choice to normative, so that a research run is never started implicitly.
 - SSSS, N = 4–6 — research only (``kkvim.research_ssss``, D-056.7): the run needs the explicit research
   choice ``ssss_research`` and the exact number of half-steps (the field "half_steps");
-- CCCC, N = 1–6 — research only: the number of half-steps is a choice (N = 1: s = 1…8; N = 2–6: s = 1 or 2;
-  s = 2 runs under the solver's RN-5 and RT-7, s >= 3 is not offered).
+- CCCC, N = 1–6 — research only: the number of half-steps is a choice (N = 1: s = 1…8; N = 2–6: K = 1…32 (D-075.5);
+  s = 2 runs under the solver's RN-5 and RT-7, s = 3…K only through the solver's certificate of the exact sequence of the run
+  (D-075, connected to the GUI by D-077)). The certificate's engineering parameters (D-075.2: P bits, time and memory limits)
+  are ``cert_bits``, ``cert_time_limit_s``, ``cert_memory_limit_mb`` — the production defaults unless changed; they are passed
+  only to a certified request (K >= 3) and recorded with its result.
 A change of N or of the supports resets every research choice (normative R4, no N = 4–6 research, s = 1 for CCCC).
 
 Load: one uniform load q, or a load series (``load_mode == "series"``): the field "q_series" holds several values of q
@@ -49,7 +52,7 @@ Comparison of approximations (GUI-VIM-N16-COMPARISON-01, ``model.approximations`
 ``approximations`` runs every VIM-N as its own run through its own route (one load or every load of the series). The
 budgets that differ between routes are separate explicit choices: ``cmp_r4_mode`` / ``cmp_r4_half_steps`` (SSSS N = 2–3),
 ``cmp_ssss_research`` / ``cmp_r46_half_steps`` (SSSS N = 4–6, D-056.7), ``cmp_cccc_s1`` (CCCC N = 1, s = 1…8) and
-``cmp_cccc_s26`` (CCCC N = 2–6, s = 1 or 2). N = 1 of SSSS uses the R3 stopping fields of the form. The single-run fields
+``cmp_cccc_s26`` (CCCC N = 2–6, K = 1…32, D-075). N = 1 of SSSS uses the R3 stopping fields of the form. The single-run fields
 (N, r4_mode, ssss_research, cccc_half_steps, half_steps) are not used by a comparison and keep their meaning.
 """
 
@@ -58,8 +61,8 @@ from decimal import Decimal, InvalidOperation, localcontext
 
 from kkvim_gui import placeholders
 from kkvim_gui.backend import units
-from kkvim_gui.backend.kkvim_adapter import DEFAULTS, N_AVAILABLE, dense_problem
-from kkvim_gui.backend.request import (CCCC_HALF_STEPS, CCCC_ROUTES, R4_MODES, R4_NORMATIVE, R4_RESEARCH_FIXED,
+from kkvim_gui.backend.kkvim_adapter import CERTIFICATE_DEFAULTS, DEFAULTS, N_AVAILABLE, dense_problem
+from kkvim_gui.backend.request import (CCCC_HALF_STEPS, CCCC_ROUTES, CERTIFIED_FROM, R4_MODES, R4_NORMATIVE, R4_RESEARCH_FIXED,
                                       R4_RESEARCH_MODES, R4_RESEARCH_STOP, ROUTE_CCCC_N1, ROUTE_R3, ROUTE_R4, ROUTE_SSSS_N46,
                                       SUPPORTS, TRANSFORMS, RunRequest,
                                       route_of)
@@ -283,9 +286,13 @@ class SetupState:
     cmp_ssss_research: bool = False  # SSSS N = 4-6: the explicit research choice (D-056.7)
     cmp_r46_half_steps: int = CMP_R46_DEFAULT  # SSSS N = 4-6: the exact number of half-steps (<= 40, D-056.7)
     cmp_cccc_s1: int = 1  # CCCC N = 1: s = 1...8 (D-061)
-    cmp_cccc_s26: int = 1  # CCCC N = 2-6: s = 1 or the guarded s = 2 (D-065, D-068)
+    cmp_cccc_s26: int = 1  # CCCC N = 2-6: K = 1...32 (s = 2 guarded by RN-5/RT-7, s >= 3 certified; D-065, D-068, D-075)
     cmp_fem: bool = False  # also the live independent FEM (Morley, kkvim_fem_worker) at every load of the comparison
     cmp_fem_mesh: int = CMP_FEM_MESH_DEFAULT  # its own mesh m x m cells (two triangles each), independent of the grid
+    # CCCC N = 2-6, K >= 3 (single run and comparison): engineering parameters of the certificate (D-075.2); production defaults
+    cert_bits: int = CERTIFICATE_DEFAULTS.bits
+    cert_time_limit_s: float = CERTIFICATE_DEFAULTS.time_limit_s
+    cert_memory_limit_mb: float = CERTIFICATE_DEFAULTS.memory_limit_mb
 
     def with_text(self, key, text):
         return replace(self, texts={**self.texts, key: text})
@@ -332,6 +339,15 @@ class SetupState:
         for key in ("compare", "cmp_ssss_research", "cmp_fem"):
             if key in choices and not isinstance(choices[key], bool):
                 raise ValueError(f"{key} must be True or False")
+        if "cert_bits" in choices and (isinstance(choices["cert_bits"], bool) or not isinstance(choices["cert_bits"], int)
+                                       or choices["cert_bits"] < 1):
+            raise ValueError(f"cert_bits: {choices['cert_bits']!r} is not a whole number >= 1")
+        for key in ("cert_time_limit_s", "cert_memory_limit_mb"):
+            if key in choices:
+                v = choices[key]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v < float("inf"):
+                    raise ValueError(f"{key}: {v!r} is not a finite number > 0")
+                choices[key] = float(v)
         changed = any(key in choices and choices[key] != getattr(self, key) for key in ("N", "supports"))
         if changed:  # no implicit research continuation after a change of N or of the supports (D-048.5, D-056.7)
             choices.setdefault("r4_mode", R4_NORMATIVE)
@@ -363,6 +379,26 @@ class SetupState:
     @property
     def series(self):
         return self.load_mode == "series"
+
+    @property
+    def certified(self):
+        """True if a run of this form asks for the certified continuation of D-075 (CCCC, N = 2-6, K >= 3; in a comparison: some
+        selected N >= 2 with cmp_cccc_s26 >= 3)."""
+        if self.supports != "CCCC":
+            return False
+        if self.compare:
+            return self.cmp_cccc_s26 >= CERTIFIED_FROM and any(n >= 2 for n in self.approximations)
+        return self.N >= 2 and self.cccc_half_steps >= CERTIFIED_FROM
+
+    @property
+    def certificate_default(self):
+        """True if the certificate parameters are the production defaults of kkvim."""
+        d = CERTIFICATE_DEFAULTS
+        return (self.cert_bits, self.cert_time_limit_s, self.cert_memory_limit_mb) == (d.bits, d.time_limit_s, d.memory_limit_mb)
+
+    def certificate_choice(self):
+        """{bits, time_limit_s, memory_limit_mb} of the certificate parameters (D-075.2) as chosen."""
+        return {"bits": self.cert_bits, "time_limit_s": self.cert_time_limit_s, "memory_limit_mb": self.cert_memory_limit_mb}
 
     @property
     def d2(self):
@@ -429,11 +465,12 @@ def display_options(state):
             return True, (f"w̄ в центре на полушаге s = {s} из истории R3, если расчёт выполнит s = {s} "
                           "(критерий остановки может остановить его раньше)")
         steps = state.cccc_half_steps
-        if route != ROUTE_CCCC_N1 and s > 2:
-            return False, f"маршрут CCCC, N = {N} допускает не более s = 2 (RN-5, RT-7); s = {s} не вычисляется"
         if steps < s:
             return False, f"выбрано полушагов s = {steps} < {s}"
-        guard = " после проверок RN-5 и RT-7 этого расчёта" if route != ROUTE_CCCC_N1 else ""
+        guard = ""
+        if route != ROUTE_CCCC_N1:
+            guard = (" после проверок RN-5 и RT-7 этого расчёта" if s == 2 else
+                     " по сертификату D-075 этого расчёта (защитная остановка или отказ сертификата оставляют только диагностику)")
         return True, f"α в центре на полушаге s = {s} из истории CCCC{guard}"
 
     for k in (1, 2, 3):
@@ -516,6 +553,8 @@ def to_config(state):
             method["r46"] = {"ssss_research": state.cmp_ssss_research, "half_steps": state.cmp_r46_half_steps}
         if state.supports == "CCCC":
             method["cccc"] = {"half_steps_N1": state.cmp_cccc_s1, "half_steps_N2_6": state.cmp_cccc_s26}
+            if state.certified:  # D-075.2: recorded only for a certified budget (earlier configurations are unchanged)
+                method["cccc"]["certificate"] = state.certificate_choice()
         method["independent_fem"] = {"enabled": state.cmp_fem, "mesh": [state.cmp_fem_mesh, state.cmp_fem_mesh],
                                      "method": "kkvim_fem_worker: scikit-fem 12.0.2, Morley triangle"}
         method["note"] = ap.OWNER_NOTE
@@ -527,6 +566,8 @@ def to_config(state):
         method.update(ssss_research=state.ssss_research, half_steps=quantity("half_steps"))
     else:
         method.update(half_steps=state.cccc_half_steps)
+        if state.certified:
+            method["certificate"] = state.certificate_choice()
     # Two-dimensional FD for the same plate and grid: D2 (CCCC, always recorded as before) / Pi_h (SSSS, recorded only when
     # chosen), so the run_config of every earlier SSSS project (which has no such key) is still the one its setup gives.
     if state.supports == "CCCC" or state.d2:
@@ -572,7 +613,10 @@ def to_request(state):
     if state.scope == "r46":
         return RunRequest(**common, half_steps=_value(state, "half_steps"), ssss_research=state.ssss_research)
     if state.scope == "cccc":
-        return RunRequest(**common, half_steps=state.cccc_half_steps)
+        if not state.certified or state.certificate_default:
+            return RunRequest(**common, half_steps=state.cccc_half_steps)
+        return RunRequest(**common, half_steps=state.cccc_half_steps, cert_bits=state.cert_bits,
+                          cert_time_limit_s=state.cert_time_limit_s, cert_memory_limit_mb=state.cert_memory_limit_mb)
     return RunRequest(**common, r4_mode=state.r4_mode, transform=state.transform,
                       half_steps=_value(state, "half_steps"))
 
@@ -583,7 +627,11 @@ def method_text(state):
         return f"КК-ВИМ, сравнение приближений: {chosen} (каждое — отдельный расчёт со своим N) · {state.supports} · {state.theory}"
     if state.scope == "cccc":
         d2 = " · + МКР — двумерный (D2) для сравнения" if state.d2 else ""
-        return (f"КК-ВИМ, N = {state.N} · CCCC, исследование, s = {state.cccc_half_steps} · RESEARCH_ONLY / PROVISIONAL / "
+        cert = ""
+        if state.certified:
+            cert = (f" · сертификат D-075 (P = {state.cert_bits} бит" + (", по умолчанию)" if state.certificate_default else
+                                                                         f", пределы {state.cert_time_limit_s:g} с, {state.cert_memory_limit_mb:g} МБ)"))
+        return (f"КК-ВИМ, N = {state.N} · CCCC, исследование, s = {state.cccc_half_steps}{cert} · RESEARCH_ONLY / PROVISIONAL / "
                 f"NOT_QUALIFIED · {state.theory}{d2}")
     fd = " · + МКР — двумерный SSSS (Π_h) для сравнения" if state.d2 else ""
     if state.scope == "r46":

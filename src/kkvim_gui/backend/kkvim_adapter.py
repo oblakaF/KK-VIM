@@ -16,8 +16,13 @@ policy, stopping rule, guard or certificate is implemented or changed here. Rout
 - CCCC, N = 1: ``kkvim.cccc_n1.run_cccc_n1_physical``, fixed half-steps s = 1...8 (D-061);
 - CCCC, N = 2-3: ``kkvim.cccc_n23.run_cccc_n23_physical``, s = 1 and s = 2 under RN-5 and RT-7 (D-063, D-065);
 - CCCC, N = 4-6: ``kkvim.cccc_n46.run_cccc_n46_physical``, s = 1 and s = 2 under RN-5 and RT-7 (D-067, D-068).
-  For CCCC the GUI offers s = 1, 2 only (N >= 2); s = 2 with a grid above 32 is passed to the solver, whose own
-  guard stops before RN-5 and QR. Every CCCC result is RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED.
+  K = 3...32 (D-075, connected to the GUI by D-077): the same calls with ``certificate=`` the engineering parameters of
+  D-075.2 (production defaults unless entered); the solver itself computes the certificate of the exact sequence of THIS run
+  (binding, E-1, E-2 before each QR, E-3 after it, the terminal half-step certified) and stops on its own; the GUI only
+  copies its record (``kkvim.cli_cccc_n23.certificate_document``, ``sequence_columns``, ``timing_document``). A grid above
+  32 is passed to the solver, whose own guard stops before the QR that would open s = 2. A protective stop
+  (STOPPED_RANK_GUARD_UNCERTIFIED) and an execution failure of the certificate (CERTIFICATE_EXECUTION_FAILURE) keep only a
+  diagnostic field. Every CCCC result is RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED.
 
 ``field_role`` (FIELD_ROLE_RULE) is the one mapping from the solver status to the role of the field: the requested
 end of the route (REQUESTED_END) gives "accepted" for R3 CONVERGED and "research" otherwise; any other status with a
@@ -95,10 +100,11 @@ ROUTES = {
     ROUTE_CCCC_N1: {"solver": "CCCC-N1", "call": "kkvim.cccc_n1.run_cccc_n1_physical", "decisions": ("D-061",),
                     "title": "CCCC, N = 1 — исследование, фиксированные полушаги s = 1…8"},
     ROUTE_CCCC_N23: {"solver": "CCCC-N23", "call": "kkvim.cccc_n23.run_cccc_n23_physical", "decisions": ("D-063", "D-065"),
-                     "title": "CCCC, N = 2–3 — исследование, s = 1; s = 2 только после RN-5 и RT-7"},
+                     "title": "CCCC, N = 2–3 — исследование, s = 1; s = 2 после RN-5 и RT-7; s = 3…32 по сертификату D-075"},
     ROUTE_CCCC_N46: {"solver": "CCCC-N46", "call": "kkvim.cccc_n46.run_cccc_n46_physical", "decisions": ("D-067", "D-068"),
-                     "title": "CCCC, N = 4–6 — исследование, s = 1; s = 2 только после RN-5 и RT-7"},
+                     "title": "CCCC, N = 4–6 — исследование, s = 1; s = 2 после RN-5 и RT-7; s = 3…32 по сертификату D-075"},
 }
+CERTIFIED_DECISIONS = ("D-075", "D-077")  # a certified run (K >= 3) of CCCC N = 2-6: the solver's decision and its GUI connection
 # FIELD_ROLE_RULE: the statuses with which a route ended as requested; every other status keeps only a diagnostic field
 REQUESTED_END = {
     ROUTE_R3: (controller.CONVERGED,),
@@ -126,12 +132,30 @@ R4_LIMITATIONS = (
     ("При s → ∞ — не доказанная сходимость; единственность предела и независимость от старта не утверждаются "
      "(D-056.8; Q-020, Q-022, Q-025)."),
 )
+# D-075 (CCCC N = 2-6, K >= 3): the statement of the certified continuation, in the words of kkvim.cli_cccc_n46.LIMITS[0] and of
+# kkvim.cccc_sequence_certificate (the GUI adds no claim). kkvim.cli_cccc_n23.LIMITS[0] of d724680 still ends with «s ≥ 3 не
+# исполняется»: the GUI replaces only that clause by the clause of D-075 (the same words as cli_cccc_n46), so that the route's limits
+# shown with a certified run do not contradict it.
+D075_CLAUSE = "s = 3…32 только по сертификату точной последовательности этого расчёта при n_x, n_y ≤ 32 (D-075)."
+D075_LIMITATION = ("Сертификат D-075 (E-1, E-2) — достаточное условие rank w_h⁽ˢ⁾ = N точной дискретной последовательности O4-h этого расчёта "
+                   "(вывод проекта, уровень Б); не ранг сохранённых binary64-множителей, не точность траектории, не сходимость. E-3 — только "
+                   "евклидова трансверсальность; E-4 — наблюдение без порога. Отказ сертификата не доказывает потерю ранга (D-075.1, D-075.4).")
+
+
+def _cccc_limits(route, module):
+    limits = list(module.LIMITS)
+    if route == ROUTE_CCCC_N23:
+        limits[0] = limits[0].replace("s ≥ 3 не исполняется.", D075_CLAUSE)
+    return tuple(limits) + ((D075_LIMITATION,) if route != ROUTE_CCCC_N1 else ())
+
+
 LIMITATIONS = {
     ROUTE_R3: R3_LIMITATIONS,
     ROUTE_R4: (*R4_LIMITATIONS, *cli_ssss.COMMON_LIMITS),
     ROUTE_SSSS_N46: (*cli_ssss.LIMITS_N46, *cli_ssss.COMMON_LIMITS),
-    **{route: tuple(module.LIMITS) for route, module in CCCC_CLI.items()},
+    **{route: _cccc_limits(route, module) for route, module in CCCC_CLI.items()},
 }
+CERTIFICATE_DEFAULTS = cccc_n23.CertificateSettings()  # the production defaults (D-075.2), single source
 
 
 def field_role(route: str, status: str, has_field: bool) -> str | None:
@@ -166,6 +190,7 @@ CAPABILITIES = {
     "dense_n_max": DENSE_N_MAX,
     "cccc_half_steps": CCCC_HALF_STEPS,
     "cccc_s2_grid_max": cccc_n46.S2_GRID_MAX,  # informative: the solver's own guard decides (D-065.5, D-068)
+    "cccc_certificate_defaults": CERTIFICATE_DEFAULTS,  # D-075.2: P, time and memory limits of the certificate of s >= 3
     "ssss_research_s_max": research_ssss.S_STUDY,
 }
 
@@ -233,7 +258,9 @@ def check_request(request: RunRequest) -> list[str]:
     Physical input, sides and grid sizes are checked by ``validated_rectangle_input`` of kkvim (the
     same function the solvers call); the domains by the solvers' own ``domain_refusal``. The GUI adds only
     the scope rules it must not let pass: a known route, the explicit research choice of SSSS N = 4-6
-    (D-056.7), dense only while max(n_x, n_y) <= 40 (D-048.6) and, for CCCC N >= 2, no s >= 3 (D-065, D-068).
+    (D-056.7), dense only while max(n_x, n_y) <= 40 (D-048.6), the offered numbers of CCCC half-steps (N >= 2: 1...32, D-075.5) and
+    formally valid certificate parameters (a whole P >= 1, positive finite limits; P below the arithmetic's own bound is the
+    certificate's execution failure, decided by kkvim).
     """
     problems = []
     route = request.route
@@ -267,8 +294,9 @@ def check_request(request: RunRequest) -> list[str]:
         allowed = CCCC_HALF_STEPS[route]
         if request.half_steps not in allowed:
             problems.append(f"CCCC, N = {request.N}: число полушагов {request.half_steps!r} недоступно; допустимо "
-                            f"{allowed[0]}…{allowed[-1]}" + ("; s ≥ 3 не исполняется (D-065, D-068)" if route != ROUTE_CCCC_N1 else ""))
+                            f"{allowed[0]}…{allowed[-1]}" + (" (D-075.5)" if route != ROUTE_CCCC_N1 else " (D-061)"))
         else:
+            problems += certificate_problems(request)
             refusal = _cccc_domain_refusal(route, request)
             if refusal:
                 problems.append(f"Вне области решателя CCCC (NOT_EXECUTED_OUTSIDE_DOMAIN): {refusal}")
@@ -277,6 +305,30 @@ def check_request(request: RunRequest) -> list[str]:
 
 def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def certificate_settings(request: RunRequest):
+    """``CertificateSettings`` of the request (D-075.2): the entered P and limits, the production defaults otherwise."""
+    d = CERTIFICATE_DEFAULTS
+    return cccc_n23.CertificateSettings(
+        bits=d.bits if request.cert_bits is None else request.cert_bits,
+        time_limit_s=d.time_limit_s if request.cert_time_limit_s is None else float(request.cert_time_limit_s),
+        memory_limit_mb=d.memory_limit_mb if request.cert_memory_limit_mb is None else float(request.cert_memory_limit_mb))
+
+
+def certificate_problems(request: RunRequest) -> list[str]:
+    """Formal problems of the certificate parameters of a certified request ([] otherwise); the arithmetic decides the rest."""
+    if not request.certified:
+        return []
+    problems = []
+    if request.cert_bits is not None and not _whole(request.cert_bits):
+        problems.append(f"Сертификат D-075: P должно быть целым числом бит не меньше 1, задано {request.cert_bits!r}")
+    for name, value, text in (("time", request.cert_time_limit_s, "предел времени, с"),
+                              ("memory", request.cert_memory_limit_mb, "предел памяти, МБ")):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                                  or value <= 0):
+            problems.append(f"Сертификат D-075: {text} должен быть конечным числом больше нуля, задано {value!r}")
+    return problems
 
 
 def _cccc_domain_refusal(route, request):
@@ -548,9 +600,9 @@ def execute_cccc(request: RunRequest) -> RunOutcome:
     if route == ROUTE_CCCC_N1:
         result = module.run_cccc_n1_physical(*args, request.half_steps)
     elif route == ROUTE_CCCC_N23:
-        result = module.run_cccc_n23_physical(*args, request.N, request.half_steps)
+        result = module.run_cccc_n23_physical(*args, request.N, request.half_steps, certificate=certificate_settings(request))
     else:
-        result = module.run_cccc_n46_physical(*args, request.N, request.half_steps)
+        result = module.run_cccc_n46_physical(*args, request.N, request.half_steps, certificate=certificate_settings(request))
     return outcome_from_cccc(request, result)
 
 
@@ -560,6 +612,9 @@ def _cccc_stop(status):
                         "остановки нет; не сходимость)")
     if status in CCCC_PROTECTIVE:
         return "not_met", f"Защитная остановка решателя: {status}; запрошенный расчёт не выполнен"
+    if status == cccc_n23.CERTIFICATE_EXECUTION_FAILURE:
+        return "error", (f"Отказ исполнения сертификата D-075: {status}; запрошенный расчёт не выполнен, поле последнего завершённого "
+                         "полушага — только диагностика (не CERTIFIED и не вывод о ранге)")
     return "error", f"Ошибка решателя: {status}"
 
 
@@ -573,40 +628,94 @@ def outcome_from_cccc(request: RunRequest, result) -> RunOutcome:
         x = [i * h_x for i in range(result.n_x + 1)]  # the node coordinates of the CCCC commands (i h_x, j h_y)
         y = [j * h_y for j in range(result.n_y + 1)]
     stop_kind, stop_text = _cccc_stop(result.status)
-    decisions = ", ".join(ROUTES[route]["decisions"])
+    route_decisions = ROUTES[route]["decisions"] + (CERTIFIED_DECISIONS if request.certified else ())
+    decisions = ", ".join(route_decisions)
     science = (f"{RESEARCH_MARK}: CCCC, N = {request.N}, режим {result.mode} ({decisions}). Не сходимость, не точность поля, "
                "не полный ранг и не научная приёмка")
     n1_route = route == ROUTE_CCCC_N1
-    columns = CCCC_N1_COLUMNS if n1_route else CCCC_N26_COLUMNS
+    certified = request.certified
+    columns = CCCC_N1_COLUMNS if n1_route else CCCC_N26_COLUMNS + (CCCC_SEQUENCE_COLUMNS if certified else ())
     history = tuple(_cccc_row(step, columns, n1_route) for step in result.steps)
     parameters = (("mode", result.mode), ("half_steps_requested", result.half_steps_requested),
                   ("application_status", result.application_status))
     if not n1_route:
         parameters += (("rank_guard_rule", result.rank_guard_rule), ("s2_grid_max", CCCC_MODULES[route].S2_GRID_MAX))
+    certificate = None
+    if certified:  # D-075.2: the parameters fixed before the run are recorded whether or not the certificate was reached
+        settings = certificate_settings(request)
+        parameters += (("certificate_bits_P", settings.bits), ("certificate_time_limit_s", settings.time_limit_s),
+                       ("certificate_memory_limit_mb", settings.memory_limit_mb),
+                       ("certificate_max_refinement_iterations", settings.max_refinement_iterations),
+                       ("certificate_parameters", "по умолчанию производственного решателя" if (
+                           request.cert_bits, request.cert_time_limit_s, request.cert_memory_limit_mb) == (None, None, None)
+                        else "заданы пользователем (инженерные параметры D-075.2)"))
+        certificate = certificate_record(result, settings)
     last = result.steps[-1] if result.steps else None
     diagnostics = (("status", result.status), ("reason", result.reason), ("mark", RESEARCH_MARK),
                    ("half_steps_completed", result.half_steps_completed), ("P-4", cccc_n1.P4_ASSUMED),
                    ("last_premises_status", None if last is None else last.premises_status))
+    if certificate is not None:
+        diagnostics += tuple((f"certificate_{key}", certificate["summary"][key]) for key in CERTIFICATE_SUMMARY_KEYS)
     notes = [f"CCCC — только исследование: {RESEARCH_MARK} ({decisions})"]
     note = CCCC_CLI[route].STATUS_NOTES.get(result.status)
     if note:
         notes.append(note)
-    if not n1_route and request.half_steps == 2 and max(request.n_x, request.n_y) > CCCC_MODULES[route].S2_GRID_MAX:
-        notes.append(f"s = 2 разрешён только при n_x, n_y ≤ {CCCC_MODULES[route].S2_GRID_MAX}: решатель остановился до RN-5 и QR")
+    if certificate is not None:
+        notes.append(certificate["summary"]["text"])
+    if not n1_route and request.half_steps >= 2 and max(request.n_x, request.n_y) > CCCC_MODULES[route].S2_GRID_MAX:
+        notes.append(f"s ≥ 2 разрешён только при n_x, n_y ≤ {CCCC_MODULES[route].S2_GRID_MAX} (D-065.5, D-068, D-075.5): решатель "
+                     "остановился до RN-5 и QR")
     return RunOutcome(
         origin=ORIGIN_SOLVER, request=request, solver=ROUTES[route]["solver"], call=ROUTES[route]["call"],
         status=result.status, reason=result.reason or "", error=None, stop_kind=stop_kind, stop_text=stop_text,
         science_kind="warning", science_text=science, mark=RESEARCH_MARK, D=result.D, x=frozen_copy(x), y=frozen_copy(y),
         w=frozen_copy(w), w_bar=frozen_copy(w_bar), s=result.half_steps_completed, columns=columns, history=history,
-        parameters=parameters, diagnostics=diagnostics, notes=tuple(notes), versions=versions(),
-        **_route_fields(request, result.status, w is not None, request.half_steps),
+        parameters=parameters, diagnostics=diagnostics, notes=tuple(notes), versions=versions(), certificate=certificate,
+        **{**_route_fields(request, result.status, w is not None, request.half_steps), "decisions": route_decisions},
     )
+
+
+# D-075: the columns of the certified continuation, the keys and titles of kkvim.cli_cccc_n23.SEQUENCE_COLUMNS (values copied by its
+# ``sequence_columns``; the decimal strings of the certificate are kept as text, rounded outward by kkvim)
+_SEQUENCE_TITLES = {"seconds_binary64": ("t binary64", "s", "number"), "cert_verdict": ("Сертификат E-1/E-2", "", "text"),
+                    "cert_P_bits": ("P, бит", "", "number"), "cert_margin_log10": ("lg(σ_N,low/Δ)", "", "text"),
+                    "cert_seconds": ("t сертификата", "s", "number"), "e3_passed": ("E-3", "", "flag"),
+                    "e3_sin_theta_upper": ("sin θ ≤ (E-3)", "", "text"), "e4_field_error_upper_rel": ("E-4, отн. (наблюдение)", "", "text")}
+CCCC_SEQUENCE_COLUMNS = tuple(Column(key, *_SEQUENCE_TITLES[key]) for key, _, _ in cli_cccc_n23.SEQUENCE_COLUMNS
+                              if key in _SEQUENCE_TITLES)
+CERTIFICATE_SUMMARY_KEYS = ("outcome", "certified_rows", "rows", "failure_kind", "failure_reason", "bits_P", "certificate_s",
+                            "binary64_s_total", "peak_memory_mb")
+
+
+def certificate_record(result, settings) -> dict:
+    """The record of the certificate of a certified run as kkvim writes it (``cli_cccc_n23.certificate_document`` and
+    ``timing_document``), plus a short summary for the views. ``document`` is None when the run stopped before the
+    certificate was constructed (e.g. at s = 2 on a grid above 32: s >= 3 was never opened)."""
+    document = cli_cccc_n23.certificate_document(result)
+    timing = cli_cccc_n23.timing_document(result)
+    rows = (document or {}).get("rows") or []
+    failure = (document or {}).get("failure") or {}
+    outcome = (document or {}).get("outcome") or "NOT_REACHED"
+    summary = {"outcome": outcome, "certified_rows": (document or {}).get("certified_rows", 0), "rows": len(rows),
+               "failure_kind": failure.get("kind"), "failure_reason": failure.get("reason"), "bits_P": settings.bits,
+               "certificate_s": timing.get("certificate_s"), "binary64_s_total": timing.get("binary64_s_total"),
+               "peak_memory_mb": timing.get("certificate_peak_memory_mb")}
+    if document is None:
+        text = (f"Сертификат D-075 не вычислялся: расчёт остановился до полушага s = 3 ({result.status}); s ≥ 3 не открывался. "
+                f"Время binary64 {summary['binary64_s_total']} с")
+    else:
+        text = (f"Сертификат D-075: {outcome}; строк CERTIFIED {summary['certified_rows']} из {summary['rows']}; P = {settings.bits} бит; "
+                f"время сертификата {summary['certificate_s']} с, binary64 {summary['binary64_s_total']} с (измерены раздельно)"
+                + (f"; отказ исполнения {failure.get('kind')}: {failure.get('reason')}" if failure else ""))
+    summary["text"] = text
+    return {"document": document, "timing": timing, "summary": summary}
 
 
 def _cccc_row(step, columns, n1_route) -> dict:
     row = {c.key: getattr(step, c.key, None) for c in columns}
     if not n1_route:
         row.update(cli_cccc_n23._certificate_columns(step))
+        row.update(cli_cccc_n23.sequence_columns(step))
         row = {c.key: row.get(c.key) for c in columns}
     for key, value in row.items():
         if hasattr(value, "item") and not isinstance(value, (str, bytes)):

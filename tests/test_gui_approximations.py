@@ -58,7 +58,11 @@ def test_cccc_budgets_are_separate_explicit_choices():
                                                         (ROUTE_CCCC_N46, 2), (ROUTE_CCCC_N46, 2), (ROUTE_CCCC_N46, 2)]
     assert all(i.runnable for i in plan)
     with pytest.raises(ValueError):
-        st.with_choice(cmp_cccc_s26=3)  # s >= 3 is never offered for N >= 2 (D-065, D-068)
+        st.with_choice(cmp_cccc_s26=33)  # K <= 32 for N >= 2 (D-075.5)
+    certified = st.with_choice(cmp_cccc_s26=32)  # s = 3...32 through the solver's certificate of each run (D-075, D-077)
+    assert certified.certified and all(i.runnable for i in ap.plan(certified))
+    assert [i.request.half_steps for i in ap.plan(certified)] == [8, 32, 32, 32, 32, 32]
+    assert "сертификату D-075" in ap.plan(certified)[1].budget and "сертификату" not in ap.plan(certified)[0].budget
     big = cccc("64", approximations={2}, cmp_cccc_s26=2)
     item = ap.plan(big)[0]  # s = 2 above 32 x 32: not refused before the run — the solver's own guard decides (protective stop)
     assert item.runnable and item.request.half_steps == 2

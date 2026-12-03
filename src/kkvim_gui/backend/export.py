@@ -163,6 +163,8 @@ def manifest(outcome: RunOutcome, run_meta: dict | None = None, log=(), files=No
         "log": [{"time": t, "level": level, "text": text} for t, level, text in log],
         "files": files or {},
     }
+    if outcome.certificate is not None:  # D-075: the certificate record of this run as kkvim wrote it (an optional key of schema 2)
+        data["sequence_certificate"] = _plain(outcome.certificate)
     return data
 
 
@@ -175,7 +177,7 @@ def _method(r) -> dict:
     elif r.route == ROUTE_SSSS_N46:
         keys = ("ssss_research", "half_steps")
     elif r.route in CCCC_ROUTES:
-        keys = ("half_steps",)
+        keys = ("half_steps",) + (("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb") if r.certified else ())
     else:
         keys = ("r4_mode", "research_mode", "stop_on_stabilization", "transform", "half_steps")
     return {key: getattr(r, key) for key in keys}
