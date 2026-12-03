@@ -279,7 +279,8 @@ def test_d_cccc_n3_navier_unavailable_d2_kept_and_no_cycle_beyond_s2(main, qtbot
     assert texts["navier"][:2] == (False, False) and "только к шарнирному опиранию SSSS" in texts["navier"][2]
     assert texts["d2"][:2] == (True, True) and "будет рассчитан" in texts["d2"][2]
     assert "s = 1 < 2" in texts[1][2] and not texts[1][0]  # s = 1 by default: VIM-1 cannot exist
-    assert all("не более s = 2" in texts[k][2] and not texts[k][0] for k in (2, 3))
+    # K = 1 by default: no cycle; s >= 3 is offered (D-075, D-077) and is never chosen implicitly
+    assert all(f"s = 1 < {2 * k}" in texts[k][2] and not texts[k][0] for k in (2, 3))
     view.display_boxes["d2"].click()  # display only: the D2 computation choice stays
     assert m.state.with_d2 and "d2" not in m.state.display
     view.d2.click()  # the existing computation option
@@ -295,4 +296,7 @@ def test_d_cccc_n3_navier_unavailable_d2_kept_and_no_cycle_beyond_s2(main, qtbot
     qtbot.addWidget(tab)
     assert (o.s, [c.on_graph for c in tab.table.cycles]) == (2, [True, False, False])
     assert sorted(tab.figure.drawn()[0]) == [1]  # VIM-2 and VIM-3 never drawn beyond the s = 2 limit
-    assert not tab.toggles[2].isEnabled() and "не более s = 2" in tab.availability.text()
+    assert not tab.toggles[2].isEnabled()
+    assert all("не выполнялся" in c.reason for c in tab.table.cycles[1:])  # K = 2 asked for: s = 4, 6 not executed, nothing put in
+    m.set_choice(cccc_half_steps=6)  # the certified continuation of D-075: cycles 2 and 3 become possible, by the run's certificate
+    assert all(display_texts(view)[k][0] and "сертификату D-075" in display_texts(view)[k][2] for k in (2, 3))
