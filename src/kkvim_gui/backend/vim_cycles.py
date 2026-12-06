@@ -20,6 +20,9 @@ from another load or taken from the final field:
   MATH_SPEC 2.5) and w_c = w̄ · q · a⁴ / D;
 - CCCC (research routes): ``alpha_centre`` of the row s = 2k (w D / (q min(a, b)⁴) at the centre node, computed by the
   solver) and w_c = α · q · min(a, b)⁴ / D;
+- SSSS, N = 2–3 (R4) and N = 4–6 (research): ``w_bar_centre`` of the row s = 2k (KK-VIM-GUI-USER-WORKFLOW-01: the solver's value at
+  the centre node of the field it formed at that half-step, ``kkvim.coupled_run.StepLog.w_centre``, as w̄ = w D / (q a⁴)) and
+  w_c = w̄ · q · a⁴ / D; a run made before this telemetry has no such value: the cycle is stated unavailable, never substituted;
 - other routes record no centre value per half-step: the cycles are unavailable (stated, never substituted).
 
 A value exists only if the solver completed the half-step s = 2k and recorded a centre value (the centre (a/2, b/2) is a
@@ -40,7 +43,8 @@ OWNER_NOTE = ("Цикл 1, Цикл 2, Цикл 3 — состояния одн�
               "(s = 2k, D-030); обозначения интерфейса, не обозначения авторов метода; не отдельные методы и не приближения VIM-2, VIM-3: VIM-N — приближение с N членами "
               "(D-003; решение владельца 2026-12-02, прежние обозначения интерфейса VIM-1…3 для циклов заменены)")
 # history key of the centre value and the reference length of its normalisation, by solver
-SOURCES = {"R3": ("w_bar_centre", "a"), "CCCC-N1": ("alpha_centre", "min(a, b)"),
+SOURCES = {"R3": ("w_bar_centre", "a"), "R4": ("w_bar_centre", "a"), "SSSS-RESEARCH": ("w_bar_centre", "a"),
+           "CCCC-N1": ("alpha_centre", "min(a, b)"),
            "CCCC-N23": ("alpha_centre", "min(a, b)"), "CCCC-N46": ("alpha_centre", "min(a, b)")}
 NAVIER, D2 = "Navier", "D2"
 REFERENCE_TITLE = {NAVIER: "Навье (независимый эталон, рассчитан для этих входных данных)",

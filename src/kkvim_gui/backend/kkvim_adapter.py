@@ -231,7 +231,8 @@ R3_COLUMNS = (
 R4_COLUMNS = (
     Column("s", "s"), Column("k", "k"), Column("direction", "Множитель", kind="text"),
     Column("eps_inf", "ε^∞"), Column("eps_E", "ε^E"), Column("stabilization_ok", "ε ≤ tol", kind="flag"),
-    Column("w_max", "max|w|", "m"), Column("P", "Π_h", "N·m"), Column("energy_status", "Энергетический тест", kind="text"),
+    Column("w_max", "max|w|", "m"), Column("w_centre", "w в центре", "m"), Column("w_bar_centre", "w̄ в центре"),
+    Column("P", "Π_h", "N·m"), Column("energy_status", "Энергетический тест", kind="text"),
     Column("delta_P", "ΔP", "N·m"), Column("Q", "Q", "N·m"), Column("tau", "τ", "N·m"), Column("m_s", "m_s"),
     Column("eta", "η_N (невязка)"), Column("eta_initial", "η_N до уточнения"), Column("refined", "Уточнение", kind="flag"),
     Column("rho_N", "ρ_N"), Column("kappa_rep", "κ_rep"), Column("guards_passed", "Защиты D-048.5", kind="flag"),
@@ -484,18 +485,31 @@ def outcome_from_r4(request: RunRequest, D: float, run) -> RunOutcome:
         status=run.status, reason=run.reason, error=None if run.error is None else str(run.error),
         stop_kind=stop_kind, stop_text=stop_text, science_kind="warning", science_text=R4_SCIENCE, mark=run.mark,
         D=D, x=frozen_copy(x), y=frozen_copy(y), w=frozen_copy(w), w_bar=frozen_copy(w_bar), s=run.s,
-        columns=R4_COLUMNS, history=tuple(_r4_row(step) for step in run.steps), parameters=parameters,
+        columns=R4_COLUMNS, history=tuple(_r4_row(step, D / (request.q * request.a ** 4)) for step in run.steps),
+        parameters=parameters,
         diagnostics=diagnostics, notes=tuple(notes), versions=versions(),
         **_route_fields(request, run.status, w is not None, request.half_steps),
     )
 
 
-def _r4_row(step) -> dict:
+def _r4_row(step, bar_scale=None, cell=False) -> dict:
+    """One history row of the coupled routes. ``w_centre`` (OBSERVATION) is the solver's value at the centre node of the formed
+    field of this half-step (``StepLog.w_centre``, None for odd n_x or n_y): R4 in metres (``bar_scale`` = D / (q a⁴) gives w̄);
+    the research cell of N = 4–6 (``cell``) already in w̄ = w D / (q a⁴)."""
     e, rank, g = step.energy, step.rank, step.guards
+    centre = getattr(step, "w_centre", None)
+    if centre is None:
+        w_bar_centre = None
+    elif cell:
+        w_bar_centre = centre
+    else:
+        w_bar_centre = centre * bar_scale if bar_scale is not None else None
     return {
         "s": step.s, "k": step.k, "direction": step.direction, "eps_inf": step.eps_inf, "eps_E": step.eps_E,
-        "stabilization_ok": step.stabilization_ok, "w_max": step.w_max, "P": e.P, "energy_status": e.status,
-        "delta_P": e.delta_P, "Q": e.Q, "tau": e.tau, "m_s": step.m_s, "eta": step.eta_N,
+        "stabilization_ok": step.stabilization_ok, "w_max": step.w_max, "w_centre": None if cell else centre,
+        "w_bar_centre": w_bar_centre, "P": e.P if e is not None else None, "energy_status": e.status if e is not None else None,
+        "delta_P": e.delta_P if e is not None else None, "Q": e.Q if e is not None else None, "tau": e.tau if e is not None else None,
+        "m_s": step.m_s, "eta": step.eta_N,
         "eta_initial": step.eta_initial, "refined": step.refined, "rho_N": rank.rho_N, "kappa_rep": rank.kappa_rep,
         "guards_passed": None if g is None else g.passed, "qr_done": step.qr_done,
         "qr_field_error": step.qr_field_error, "stop_reason": step.stop_reason, "mark": step.mark,
@@ -523,7 +537,7 @@ __all__ = ["CAPABILITIES", "DEFAULTS", "ERROR_INPUT", "FIELD_ROLE_RULE", "MARK",
 R46_COLUMNS = tuple(
     Column(c.key, c.title, "q²a⁶/D", c.kind) if c.unit == "N·m" else
     Column("w_max", "max|w̄| (ячейка)", "", "number") if c.key == "w_max" else c
-    for c in R4_COLUMNS)
+    for c in R4_COLUMNS if c.key != "w_centre")
 R46_STOP = {  # the fixed number of half-steps is the requested end of this route (stabilization is only recorded)
     coupled_run.RESEARCH_LIMIT_REACHED: ("none", ("Выполнено заданное число полушагов: RESEARCH_LIMIT_REACHED (стабилизация "
                                                   "только регистрируется; не сходимость)")),
@@ -568,7 +582,7 @@ def outcome_from_ssss_research(request: RunRequest, D: float, w_scale: float, a:
         status=run.status, reason=run.reason, error=None if run.error is None else str(run.error),
         stop_kind=stop_kind, stop_text=stop_text, science_kind="warning", science_text=SSSS_RESEARCH_SCIENCE,
         mark=RESEARCH_MARK, D=D, x=frozen_copy(x), y=frozen_copy(y), w=frozen_copy(w), w_bar=frozen_copy(w_bar), s=run.s,
-        columns=R46_COLUMNS, history=tuple(_r4_row(step) for step in run.steps), parameters=parameters,
+        columns=R46_COLUMNS, history=tuple(_r4_row(step, cell=True) for step in run.steps), parameters=parameters,
         diagnostics=diagnostics, notes=tuple(notes), versions=versions(),
         **_route_fields(request, run.status, w is not None, request.half_steps),
     )

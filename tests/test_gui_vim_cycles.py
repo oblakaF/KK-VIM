@@ -139,12 +139,32 @@ def test_odd_grid_has_no_centre_value():
 
 
 def test_route_without_centre_history_is_unavailable():
-    st = SetupState().with_choice(N=2).with_text("n_x", "16").with_text("n_y", "8")
+    """A route without a centre value per half-step (here: R4 history as recorded before the telemetry of
+    KK-VIM-GUI-USER-WORKFLOW-01, the key removed) states every cycle unavailable and substitutes nothing (not max|w|)."""
+    import dataclasses
+
+    st = SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "16").with_text("n_y", "8").with_text("half_steps", "6")
     o = kkvim_adapter.execute(to_request(st))
-    assert o.solver == "R4"
+    assert o.solver == "R4" and o.s == 6
+    old = dataclasses.replace(o, history=tuple({k: v for k, v in row.items() if k not in ("w_centre", "w_bar_centre")}
+                                               for row in o.history))
+    t = vim_cycles.cycle_table(old)
+    assert not t.drawn and all(not c.available and c.w_m is None for c in (t.partial, *t.cycles))
+    assert all("не записал значение в центре" in c.reason for c in t.cycles)
+
+
+def test_r4_records_the_actual_centre_of_every_completed_half_step():
+    """KK-VIM-GUI-USER-WORKFLOW-01, 5: the cycles of R4 are the stored centre values of the half-steps s = 2k (never max|w|)."""
+    st = SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "16").with_text("n_y", "8").with_text("half_steps", "6")
+    o = kkvim_adapter.execute(to_request(st))
     t = vim_cycles.cycle_table(o)
-    assert not t.supported and "max|w|" in t.route_reason and not t.drawn
-    assert all(not c.available and c.reason == t.route_reason for c in (t.partial, *t.cycles))
+    assert t.supported and t.key == "w_bar_centre" and [c.available for c in t.cycles] == [True, True, True]
+    rows = {row["s"]: row for row in o.history}
+    r = o.request
+    for c in t.cycles:
+        assert c.w_norm == rows[c.s]["w_bar_centre"] and c.w_m != rows[c.s]["w_max"]
+        assert abs(c.w_m - rows[c.s]["w_centre"]) <= 4 * 2.0**-53 * abs(c.w_m)  # w̄ back to metres: a rounding of three products
+    assert o.w[r.n_x // 2, r.n_y // 2] == rows[6]["w_centre"]  # the last half-step (no QR after it): the centre of the field
 
 
 def cccc_request(N, half_steps, b="1"):

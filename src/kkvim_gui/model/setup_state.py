@@ -438,8 +438,8 @@ def display_of(state):
 def display_options(state):
     """[DisplayOption] of DISPLAY_KEYS for the current form, before any run (Qt-free).
 
-    Cycles: Цикл k is the state s = 2k of THIS run, read after the run from its half-step history; only the routes that
-    record the centre value per half-step can give it (R3 for SSSS N = 1: w̄ at the centre; CCCC: α at the centre). The
+    Cycles: Цикл k is the state s = 2k of THIS run, read after the run from its half-step history; every route records the
+    centre value per half-step (R3: w̄; R4 and SSSS N = 4–6: w at the centre node, KK-VIM-GUI-USER-WORKFLOW-01; CCCC: α). The
     centre (a/2, b/2) must be a grid node. The run may still end before s = 2k: the analysis window then states why.
     """
     route, N = state.route, state.N
@@ -452,12 +452,19 @@ def display_options(state):
 
     def cycle(k):
         s = 2 * k
-        if route in (ROUTE_R4, ROUTE_SSSS_N46):
-            name = "R4 (N = 2–3)" if route == ROUTE_R4 else "исследования SSSS N = 4–6"
-            return False, (f"маршрут {name} записывает на каждом полушаге только max|w|, не прогиб в центре; "
-                           "Циклы 1–3 не вычисляются и не подменяются итоговым полем")
         if odd:
             return False, "центр (a/2, b/2) не узел сетки (nₓ или nᵧ нечётно); значение не интерполируется"
+        if route in (ROUTE_R4, ROUTE_SSSS_N46):  # the solver records w at the centre node of every completed half-step
+            if route == ROUTE_R4 and not state.research:
+                return False, "нормативный режим D-047 выполняет только s = 1: полных циклов нет"
+            if route == ROUTE_SSSS_N46 and not state.ssss_research:
+                return False, "исследовательский режим N = 4–6 не выбран: расчёт не выполняется"
+            steps, error = validate_field("half_steps", state.texts.get("half_steps", ""))
+            if error is None and steps < s:
+                return False, f"выбрано полушагов {'не более ' if route == ROUTE_R4 else ''}{int(steps)} < {s}"
+            stop = (" (остановка по стабилизации может прекратить расчёт раньше)"
+                    if route == ROUTE_R4 and state.r4_mode == R4_RESEARCH_STOP else "")
+            return True, f"w в центре на полушаге s = {s} из истории этого расчёта, если он выполнит s = {s}{stop}"
         if route == ROUTE_R3:
             s_max, error = validate_field("s_max", state.texts.get("s_max", ""))
             if error is None and s_max < s:

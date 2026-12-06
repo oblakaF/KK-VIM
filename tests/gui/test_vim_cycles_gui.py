@@ -175,9 +175,9 @@ def test_cycles_tab_states_an_unsupported_route(qapp):
     from kkvim_gui.model.setup_state import SetupState, to_request
 
     o = kkvim_adapter.execute(to_request(SetupState().with_choice(N=2).with_text("n_x", "16").with_text("n_y", "8")))
-    tab = CyclesTab(Session(settings=None), vim_cycles.cycle_table(o))
+    tab = CyclesTab(Session(settings=None), vim_cycles.cycle_table(o))  # the normative D-047 run: s = 1 only, no full cycle
     texts = " ".join(lb.text() for lb in tab.findChildren(QLabel))
-    assert "max|w|" in texts and not tab.figure.drawn()[0]
+    assert "max|w|" not in texts and not tab.figure.drawn()[0]
     assert not any(tab.toggles[k].isEnabled() for k in (1, 2, 3))
     tab.deleteLater()
 
@@ -249,7 +249,7 @@ def test_b_ssss_n3_states_unavailable_cycles_and_never_turns_on_research(main, q
     texts = display_texts(view)
     for k in (1, 2, 3):
         enabled, checked, text = texts[k]
-        assert not enabled and not checked and text.startswith("✕ недоступно") and "max|w|" in text
+        assert not enabled and not checked and text.startswith("✕ недоступно") and "только s = 1" in text
     assert texts["navier"][:2] == (True, True) and "автоматически" in texts["navier"][2]
     assert texts["kkvim"][:2] == (True, True)
     assert "NOT_QUALIFIED" in view.route_status.text()  # the scientific status of the route stays shown
@@ -264,9 +264,9 @@ def test_b_ssss_n3_states_unavailable_cycles_and_never_turns_on_research(main, q
     w = AnalysisWindow(main.session, main.run_rows(), run=run)
     qtbot.addWidget(w)
     tab = w.cycles
-    assert not tab.table.supported and not tab.figure.drawn()[0]
+    assert not tab.figure.drawn()[0] and not any(c.available for c in tab.table.cycles)  # normative: s = 1 only
     assert not any(tab.toggles[k].isEnabled() for k in (1, 2, 3))  # not presented as calculated
-    assert "ни одного полного цикла" in tab.availability.text() and "max|w|" in tab.availability.text()
+    assert "ни одного полного цикла" in tab.availability.text() and "max|w|" not in tab.availability.text()
     assert tab.toggles["ref"].isEnabled() and "Навье: рассчитан" in tab.availability.text()
 
 
