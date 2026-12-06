@@ -1,4 +1,4 @@
-"""VIM-1, VIM-2, VIM-3 of one KK-VIM run (GUI-VIM-CYCLES-123-01), without Qt.
+"""Cycles 1, 2, 3 of one KK-VIM run (GUI-VIM-CYCLES-123-01; labelled «Цикл k» since GUI-VIM-N16-COMPARISON-01), without Qt.
 
 - VIM-k is the state after the completed full cycle k, s = 2k (D-030), of ONE run; s = 1 (k = 0) is never VIM-1;
 - values come from the stored half-step history of that run (R3: w_bar_centre; CCCC: alpha_centre), never from the final
@@ -48,10 +48,10 @@ def case_a():
 
 def test_labels_map_to_s_equal_2k_and_never_to_n():
     assert vim_cycles.K_MAX == 3
-    assert [vim_cycles.label(k) for k in (1, 2, 3)] == ["VIM-1", "VIM-2", "VIM-3"]
-    assert vim_cycles.cycle_text(1) == "VIM-1 (k = 1, s = 2: Y¹, X²)"
-    assert vim_cycles.cycle_text(3) == "VIM-3 (k = 3, s = 6: Y⁵, X⁶)"
-    assert "не N = 1, 2, 3" in vim_cycles.OWNER_NOTE and "не обозначения авторов" in vim_cycles.OWNER_NOTE
+    assert [vim_cycles.label(k) for k in (1, 2, 3)] == ["Цикл 1", "Цикл 2", "Цикл 3"]
+    assert vim_cycles.cycle_text(1) == "Цикл 1 (k = 1, s = 2: Y¹, X²)"
+    assert vim_cycles.cycle_text(3) == "Цикл 3 (k = 3, s = 6: Y⁵, X⁶)"
+    assert "не приближения VIM-2, VIM-3" in vim_cycles.OWNER_NOTE and "не обозначения авторов" in vim_cycles.OWNER_NOTE
 
 
 @pytest.mark.parametrize(("s", "text"), [(1, "s = 1: только Y¹, полного цикла нет (k = 0)"),
@@ -71,7 +71,7 @@ def test_case_a_values_are_the_half_steps_2_4_6_of_the_run(case_a):
     assert t.partial.label == "s = 1 (k = 0)" and t.partial.k == 0 and t.partial.s == 1 and not t.partial.on_graph
     rows = {row["s"]: row for row in o.history}
     for k, c in enumerate(t.cycles, start=1):
-        assert (c.label, c.k, c.s, c.direction) == (f"VIM-{k}", k, 2 * k, "X")
+        assert (c.label, c.k, c.s, c.direction) == (f"Цикл {k}", k, 2 * k, "X")
         assert c.available and c.on_graph and c.reason == ""
         assert c.w_norm == rows[2 * k]["w_bar_centre"]  # the stored value of the row s = 2k, unchanged
         assert c.w_m == rows[2 * k]["w_bar_centre"] * request.q * request.a ** 4 / o.D  # MATH_SPEC 2.5, as specified
@@ -172,15 +172,15 @@ def test_cccc_n1_uses_the_stored_alpha_and_the_d2_reference():
     assert vim_cycles.cycle_table(o).reference_reason.startswith("МКР D2 для этого расчёта не выбран")
 
 
-def test_cccc_n2_has_at_most_vim_1():
+def test_cccc_n2_with_two_half_steps_has_only_cycle_1():
     request = cccc_request(2, 2, b="1,4")
     o = kkvim_adapter.execute(request)
     assert (o.solver, o.status, o.s) == ("CCCC-N23", "COMPLETED_FIXED_HALF_STEPS", 2)  # RN-5/RT-7 passed (32 x 32)
     t = vim_cycles.cycle_table(o)
     assert [c.k for c in t.cycles if c.available] == [1] and t.cycles[0].on_graph
     assert not t.criterion_met and o.mark.startswith("RESEARCH_ONLY")
-    for c in t.cycles[1:]:
-        assert not c.available and c.w_m is None and "допускает не более s = 2" in c.reason and "RN-5/RT-7" in c.reason
+    for c in t.cycles[1:]:  # K = 2 asked for: s = 4, 6 were not executed and nothing is put in their place
+        assert not c.available and c.w_m is None and "не выполнялся" in c.reason
 
 
 def test_csv_rows_are_the_table_records(case_a, tmp_path):
@@ -190,7 +190,7 @@ def test_csv_rows_are_the_table_records(case_a, tmp_path):
     vim_cycles.write_csv(path, [(7, t)])
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
     rows = list(csv.DictReader(lines))
-    assert [r["label"] for r in rows] == ["s = 1 (k = 0)", "VIM-1", "VIM-2", "VIM-3"]
+    assert [r["label"] for r in rows] == ["s = 1 (k = 0)", "Цикл 1", "Цикл 2", "Цикл 3"]
     for r, c in zip(rows, (t.partial, *t.cycles), strict=True):
         assert float(r["w_KKVIM_m [m]"]) == c.w_m and float(r["w_Navier_m [m]"]) == navier["w_m"]
         assert float(r["delta_w_m [m]"]) == c.delta_w_m and float(r["delta_percent [%]"]) == c.delta_pct
@@ -211,7 +211,7 @@ def test_package_records_the_cycles_and_their_sha256(case_a, tmp_path):
     assert [s["w_KKVIM_m"] for s in rec["states"]] == [c.w_m for c in (t.partial, *t.cycles)]
     assert rec["s"] == 8 and rec["k"] == 4 and rec["criterion_met"] is True and rec["run_id"] == 3
     html = paths["report"].read_text(encoding="utf-8")
-    assert "6в. Полные циклы одного расчёта КК-ВИМ: VIM-1, VIM-2, VIM-3" in html and "vim_cycles.csv" in html
+    assert "6в. Полные циклы одного расчёта КК-ВИМ: Цикл 1, Цикл 2, Цикл 3" in html and "vim_cycles.csv" in html
     with pytest.raises(FileExistsError):  # an existing package is never overwritten
         report.write_package(o, tmp_path / "pkg", {"run_id": 3}, cycles=t)
 
@@ -238,7 +238,7 @@ def test_series_points_use_their_own_runs_and_the_series_export(tmp_path):
     manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
     entry = manifest["files"]["load_series_vim_cycles"]
     assert entry["sha256"] == hashlib.sha256(paths["load_series_vim_cycles"].read_bytes()).hexdigest()
-    assert manifest["vim_cycles"]["points_on_curve"] == {"VIM-1": 2, "VIM-2": 2, "VIM-3": 2}
+    assert manifest["vim_cycles"]["points_on_curve"] == {"Цикл 1": 2, "Цикл 2": 2, "Цикл 3": 2}
     lines = [x for x in paths["load_series_vim_cycles"].read_text(encoding="utf-8").splitlines() if not x.startswith("#")]
     rows = list(csv.DictReader(lines))
     assert len(rows) == 3 * 4 and {r["run_id"] for r in rows} == {"1", "2", "3"}

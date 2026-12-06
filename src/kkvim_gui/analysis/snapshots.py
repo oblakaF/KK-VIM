@@ -3,7 +3,7 @@
 ``renderer`` returns the ``render(folder)`` callback of ``backend.report.write_package``: it builds the colour
 field with isolines and the 3D view off screen (the same figure classes as the analysis window), grabs them and
 saves PNG files. ``view_record`` describes the drawing for the manifest and the report. With ``cycles`` (a
-``vim_cycles.CycleTable`` that has drawn states) it also draws the VIM-1 … VIM-3 graph, and with ``series`` (the finished
+``vim_cycles.CycleTable`` that has drawn states) it also draws the Цикл 1 … Цикл 3 graph, and with ``series`` (the finished
 load series of the run) the load–deflection graph with every curve shown (GUI-VIM-CYCLES-123-01).
 """
 

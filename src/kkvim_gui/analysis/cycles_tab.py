@@ -1,9 +1,9 @@
-"""«Циклы VIM-1–3»: the completed full cycles k = 1, 2, 3 of the analysed run (GUI-VIM-CYCLES-123-01).
+"""«Циклы 1–3»: the completed full cycles k = 1, 2, 3 of the analysed run (GUI-VIM-CYCLES-123-01).
 
 Drawn from ``backend.vim_cycles.CycleTable`` only: the graph and the table use the same records. X is the completed full
 cycle k (s = 2k), Y the centre deflection in mm; the independent reference of the run (Navier for SSSS, D2 for CCCC) is a
 horizontal line. Every VIM state and the reference can be shown or hidden. The partial state s = 1 (k = 0) is a separate
-table row, never labelled VIM-1 and not drawn. States the run did not complete, or states of a run that did not end as
+table row, never labelled Cycle 1 and not drawn. States the run did not complete, or states of a run that did not end as
 requested, are in the table with the reason and are not drawn.
 
 ``display`` (GUI-OWNER-COMPARISON-SELECT-01): the curves chosen in «Результаты и сравнение» before the run set the
@@ -19,9 +19,9 @@ from kkvim_gui.backend import vim_cycles
 from kkvim_gui.figures.text import fig_text
 from kkvim_gui.widgets.common import Card, FigureLanguageSwitch, Note, label, set_help_context
 
-TAB_TITLE = "Циклы VIM-1–3"
+TAB_TITLE = "Циклы 1–3"
 TAB_TOOLTIP = ("Прогиб в центре после завершённых полных циклов k = 1, 2, 3 этого расчёта (s = 2, 4, 6) рядом с "
-               "независимым эталоном; VIM-k — обозначения интерфейса, не отдельные методы и не N")
+               "независимым эталоном; Цикл k — обозначения интерфейса, не отдельные методы и не N")
 HEADERS = ("Состояние", "k", "s", "Полушаг", "w в центре КК-ВИМ, mm", "w в центре КК-ВИМ, m", "Нормированное значение",
            "Эталон, mm", "Δw = w_КК-ВИМ − w_эталона, mm", "Δw / w_эталона, %", "На графике", "Примечание")
 SYMBOLS = {1: "o", 2: "s", 3: "d"}
@@ -33,11 +33,11 @@ def table_row(c, table):
     return (c.label, c.k, c.s, f"{c.direction}{vim_cycles._sup(c.s)}" if c.direction else "—",
             None if c.w_m is None else c.w_m * MM, c.w_m, c.w_norm,
             None if c.ref_w_m is None else c.ref_w_m * MM, None if c.delta_w_m is None else c.delta_w_m * MM, c.delta_pct,
-            c.on_graph, c.reason or ("неполный цикл: только Y¹; не VIM-1" if c.k == 0 else ""))
+            c.on_graph, c.reason or ("неполный цикл: только Y¹; не Цикл 1" if c.k == 0 else ""))
 
 
 class CycleFigure(QFrame):
-    """X–Y graph: w at the centre after the completed full cycles k (VIM-1 … VIM-3) and the reference line."""
+    """X–Y graph: w at the centre after the completed full cycles k (Цикл 1 … Цикл 3) and the reference line."""
 
     def __init__(self, session, table, parent=None):
         super().__init__(parent)
@@ -82,7 +82,7 @@ class CycleFigure(QFrame):
     COLUMNS = (("k", ""), ("s", ""), ("w_centre", "m"))
 
     def _attach_tools(self):
-        """Chart tools (16, 20): the VIM-k points and the reference line of the same records as the table."""
+        """Chart tools (16, 20): the Цикл k points and the reference line of the same records as the table."""
         from kkvim_gui.analysis.plot_tools import ChartInfo, ChartTools, Curve, default_style
         from kkvim_gui.figures import publication as pub
 
@@ -98,7 +98,7 @@ class CycleFigure(QFrame):
         ref_name = "Навье" if table.reference == vim_cycles.NAVIER else "МКР D2"
         ref_key = "legend.cycle.navier" if table.reference == vim_cycles.NAVIER else "legend.cycle.d2"
         curves = [Curve(k, self.points[k], vim_cycles.label(k),
-                        lambda lang, k=k: fig_text(lang, "legend.cycle", label=vim_cycles.label(k), k=k, s=2 * k),
+                        lambda lang, k=k: fig_text(lang, "legend.cycle", label=vim_cycles.label(k, lang), k=k, s=2 * k),
                         lambda k=k: state_rows(k), replace_width(default_style(k - 1, "solid", SYMBOLS[k])))
                   for k in range(1, vim_cycles.K_MAX + 1)]
         curves.append(Curve("ref", self.reference, ref_name, lambda lang: fig_text(lang, ref_key), ref_rows,
@@ -160,7 +160,7 @@ class CycleFigure(QFrame):
             item.setData([pts[k][0]] if k in pts else [], [pts[k][1]] if k in pts else [])
             item.setVisible(k in pts)
             if k in pts:
-                self.legend.addItem(item, fig_text(lang, "legend.cycle", label=vim_cycles.label(k), k=k, s=2 * k))
+                self.legend.addItem(item, fig_text(lang, "legend.cycle", label=vim_cycles.label(k, lang), k=k, s=2 * k))
         ordered = [pts[k] for k in sorted(pts)]
         self.connector.setData([p[0] for p in ordered], [p[1] for p in ordered])
         self.reference.setVisible(ref is not None)
@@ -173,14 +173,14 @@ class CycleFigure(QFrame):
 
 
 def replace_width(style):
-    """A VIM-k state is a single point: a marker without a line in the file too."""
+    """A Цикл k state is a single point: a marker without a line in the file too."""
     from dataclasses import replace
 
     return replace(style, width=0.0, marker_size=4.5)
 
 
 def availability_text(table):
-    """What this run actually computed and saved for VIM-1 … VIM-3 and its reference, and why the rest is missing."""
+    """What this run actually computed and saved for Цикл 1 … Цикл 3 and its reference, and why the rest is missing."""
     done = [f"{c.label} (s = {c.s})" for c in table.cycles if c.on_graph]
     missing = [f"{c.label} — {c.reason}" for c in table.cycles if not c.on_graph]
     parts = ["Рассчитано и сохранено в истории этого расчёта: " + (", ".join(done) if done else "ни одного полного цикла")]
@@ -260,7 +260,7 @@ class CyclesTab(QWidget):
         card.body.addWidget(view)
         for text in (vim_cycles.OWNER_NOTE + ".",
                      "Происхождение значений: " + (table.provenance or "—") + "; это не итоговое поле и не пересчёт. "
-                     "Наличие VIM-3 — не сходимость: остановка — по статусу решателя выше.",
+                     "Наличие Цикла 3 — не сходимость: остановка — по статусу решателя выше.",
                      "Разности знаковые, порога согласия нет; более поздний цикл не объявляется более точным."):
             card.body.addWidget(label(text, "secondary", wrap=True))
         split = QSplitter(Qt.Orientation.Vertical)

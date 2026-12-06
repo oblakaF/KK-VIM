@@ -21,7 +21,7 @@ files) and ``timing`` (every timer of both methods with its definition); report.
 (D2)» and «Время вычислений». A D2 that did not run is stated with its reason and writes no file. D2 is a calculation
 executed for this run, never stored benchmark data; comparison.csv names the source of every row.
 
-VIM-1, VIM-2, VIM-3 (GUI-VIM-CYCLES-123-01; ``cycles``: ``backend.vim_cycles.CycleTable``): ``vim_cycles.csv`` and, when
+Цикл 1, Цикл 2, Цикл 3 (GUI-VIM-CYCLES-123-01; ``cycles``: ``backend.vim_cycles.CycleTable``): ``vim_cycles.csv`` and, when
 drawn, ``vim_cycles.png`` (centre deflection after the completed full cycles k = 1, 2, 3 of this run, from its stored
 half-step history, next to its reference); for a run of a finished load series (``series``) also
 ``load_series_vim_cycles.csv`` and ``load_series.png``; report.html sections 6в and 6г; the manifest gets ``vim_cycles``
@@ -232,22 +232,24 @@ def timing_table(timing=None, d2=None) -> list[dict]:
 
 
 def _d2_section(outcome: RunOutcome, d2, files) -> str:
-    """Section 6a: D2 computed for this run (CCCC), or the reason it is absent."""
-    title = f"<h2>6а. {_e(d2_job.TITLE)} — рассчитан для этих входных данных</h2>"
+    """Section 6a: the two-dimensional FD solution computed for this run (D2 for CCCC, Pi_h for SSSS), or why it is absent."""
     if d2 is None:
         return ""
+    supports = d2_job.supports_of(d2) if "supports" in d2 or "inputs" in d2 else outcome.request.supports
+    ssss = supports == "SSSS"
+    short = "МКР SSSS" if ssss else "D2"
+    title = f"<h2>6а. {_e(d2_job.title_of(supports))} — рассчитан для этих входных данных</h2>"
     if d2.get("state") != d2_job.OK:
-        rows = [("Состояние", f"<b>{_e(d2_job.STATE_TEXT.get(d2.get('state'), d2.get('state')))}</b>"),
-                ("Причина", _e(d2.get("reason", ""))), ("Файлы D2", "не созданы: значения D2 нет и не подставляются")]
+        rows = [("Состояние", f"<b>{_e(d2_job.state_text(d2.get('state'), supports))}</b>"),
+                ("Причина", _e(d2.get("reason", ""))), (f"Файлы {short}", f"не созданы: значения {short} нет и не подставляются")]
         return f"{title}<table>{_rows(rows)}</table>"
     inp, p = d2["inputs"], d2.get("problem") or {}
-    rows = [("Состояние", f"<b>{_e(d2_job.STATE_TEXT[d2_job.OK])}</b> "
+    rows = [("Состояние", f"<b>{_e(d2_job.state_text(d2_job.OK, supports))}</b> "
                           "(расчёт выполнен для этого запуска, не сохранённые данные)"),
             ("Метод", f"<code>{_e(d2['method'])}</code>"), ("Источник", _e(d2["source"])),
             ("Вход (СИ)", _e(f"a = {inp['a']!r} m, b = {inp['b']!r} m, h = {inp['t']!r} m, E = {inp['E']!r} Pa, "
                              f"ν = {inp['nu']!r}, q = {inp['q']!r} Pa, {inp['supports']}")),
-            ("Сетка", _e(f"n_x = {inp['n_x']}, n_y = {inp['n_y']}; {p.get('unknowns')} неизвестных; упорядочение "
-                         f"{p.get('ordering')}; ненулевых в LU {d2['factor_nnz']}")),
+            ("Сетка", _e(f"n_x = {inp['n_x']}, n_y = {inp['n_y']}; {p.get('unknowns')} неизвестных")),
             ("Жёсткость D (эталон)", f"{_e(benchmarks.full(d2['D']))} N·m")]
     if d2["w_centre_m"] is None:
         rows.append(("w в центре", _e(d2.get("centre_reason", ""))))
@@ -257,15 +259,18 @@ def _d2_section(outcome: RunOutcome, d2, files) -> str:
                  ("β_a = w_c·D/(q·a⁴) (длина a)", f"{_e(benchmarks.full(d2['beta_a']))}"),
                  (f"α = w_c·D/(q·l⁴), l = min(a, b) = {d2['short_side_m']!r} m", _e(benchmarks.full(d2["alpha_short_side"])))]
     diff = d2_job.field_difference(d2, outcome)
-    rows += [("max |w_КК-ВИМ − w_D2| по узлам", "не вычисляется: поле КК-ВИМ не является результатом" if diff is None else
+    limits = ("МКР SSSS — точный минимум того же дискретного функционала Π_h (R4_NUMERICAL_SPEC 2.1), что решает КК-ВИМ SSSS: "
+              "разность КК-ВИМ − МКР SSSS — ошибка приближения конечного N на этой сетке, разность МКР SSSS − Навье — сеточная "
+              "погрешность; это не схема D2 (CCCC); порога согласия нет; научный статус КК-ВИМ не меняется." if ssss else
+              "D2 — независимая реализация той же дискретной задачи (D-049.1, D-049.8): разность КК-ВИМ − D2 "
+              "не является ошибкой континуальной модели пластины и не проверяет сеточную погрешность; "
+              "наблюдаемый второй порядок по сетке не доказан как глобальная оценка; порога согласия нет; "
+              "научный статус КК-ВИМ не меняется.")
+    rows += [(f"max |w_КК-ВИМ − w_{short}| по узлам", "не вычисляется: поле КК-ВИМ не является результатом" if diff is None else
               _e(f"{diff['delta_w_m']!r} m (знаковое) в узле i = {diff['i']}, j = {diff['j']}")),
-             ("Собственная оценка ошибки e_D2", f"{_e(benchmarks.full(d2['e_D2_m']))} m (последняя поправка уточнения)"),
-             ("Уточнение", _e(f"{d2['refinement_steps']} шагов; поправки {d2['corrections_m']!r} m")),
-             ("Файлы D2", f"<code>{_e(files.get('d2_field', '—'))}</code>, <code>{_e(files.get('d2_result', '—'))}</code>"),
-             ("Ограничения", _e("D2 — независимая реализация той же дискретной задачи (D-049.1, D-049.8): разность КК-ВИМ − D2 "
-                                "не является ошибкой континуальной модели пластины и не проверяет сеточную погрешность; "
-                                "наблюдаемый второй порядок по сетке не доказан как глобальная оценка; порога согласия нет; "
-                                "научный статус КК-ВИМ не меняется."))]
+             *[(label_, _e(value)) for label_, value in d2_job.detail_rows(d2)],
+             (f"Файлы {short}", f"<code>{_e(files.get('d2_field', '—'))}</code>, <code>{_e(files.get('d2_result', '—'))}</code>"),
+             ("Ограничения", _e(limits))]
     return f"{title}<table>{_rows(rows)}</table>"
 
 
@@ -288,14 +293,14 @@ def _cycle_cells(c) -> list:
     return [_e(c.label), str(c.k), str(c.s),
             "—" if c.w_m is None else f"{mm(c.w_m)} <span class=x>({_exact(c.w_m)} m)</span>",
             mm(c.ref_w_m), mm(c.delta_w_m), "—" if c.delta_pct is None else f"{_num(c.delta_pct)} %",
-            "да" if c.on_graph else "нет", _e(c.reason or ("неполный цикл: только Y¹; не VIM-1" if c.k == 0 else ""))]
+            "да" if c.on_graph else "нет", _e(c.reason or ("неполный цикл: только Y¹; не Цикл 1" if c.k == 0 else ""))]
 
 
 def _cycles_section(cycles, files) -> str:
-    """6в: VIM-1 … VIM-3 of this run (GUI-VIM-CYCLES-123-01): the table and the graph of the same records."""
+    """6в: Цикл 1 … Цикл 3 of this run (GUI-VIM-CYCLES-123-01): the table and the graph of the same records."""
     if cycles is None:
         return ""
-    title = "<h2>6в. Полные циклы одного расчёта КК-ВИМ: VIM-1, VIM-2, VIM-3</h2>"
+    title = "<h2>6в. Полные циклы одного расчёта КК-ВИМ: Цикл 1, Цикл 2, Цикл 3</h2>"
     ref = vim_cycles.REFERENCE_TITLE.get(cycles.reference, "—")
     info = [("Обозначения", _e(vim_cycles.OWNER_NOTE)), ("Статус решателя", f"<b>{_e(cycles.solver_status)}</b>"),
             ("Выполнено", _e(cycles.termination)), ("Остановка", _e(cycles.stop_text)),
@@ -308,17 +313,17 @@ def _cycles_section(cycles, files) -> str:
                                              "Δw / w_эт.", "На графике", "Примечание"))
     body = "\n".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in _cycle_cells(c)) + "</tr>"
                      for c in (cycles.partial, *cycles.cycles))
-    image = (f"<figure><img src=\"{_e(files['vim_cycles_png'])}\" alt=\"VIM-1–3\"><figcaption>Прогиб в центре после "
+    image = (f"<figure><img src=\"{_e(files['vim_cycles_png'])}\" alt=\"Циклы 1–3\"><figcaption>Прогиб в центре после "
              "завершённых полных циклов k (s = 2k) и эталон; те же записи, что в таблице</figcaption></figure>"
-             if "vim_cycles_png" in files else "<p>График не построен: нет ни одного состояния VIM-k, показываемого как "
+             if "vim_cycles_png" in files else "<p>График не построен: нет ни одного состояния Цикл k, показываемого как "
                                                "результат (причины — в таблице).</p>")
     return (f"{title}<table>{_rows(info)}</table>\n<table class=\"h\"><tr>{head}</tr>\n{body}</table>\n{image}\n"
-            "<p class=x>Наличие VIM-3 — не сходимость; разности знаковые, порога согласия нет; более поздний цикл не "
+            "<p class=x>Наличие Цикла 3 — не сходимость; разности знаковые, порога согласия нет; более поздний цикл не "
             "объявляется более точным.</p>")
 
 
 def _series_section(series, files) -> str:
-    """6г: the finished load series of this run, VIM-1 … VIM-3 at every q (each from its own run) and the reference."""
+    """6г: the finished load series of this run, Цикл 1 … Цикл 3 at every q (each from its own run) and the reference."""
     if series is None:
         return ""
     head = "".join(f"<th>{h}</th>" for h in ("q", "Расчёт", "Статус решателя", "w итог КК-ВИМ", *(
@@ -337,10 +342,10 @@ def _series_section(series, files) -> str:
         cells += ["—" if ref is None else f"{_num(ref * 1000.0)} mm", _e("; ".join(notes) or p.reason or "")]
         lines.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     image = (f"<figure><img src=\"{_e(files['load_series_png'])}\" alt=\"load-deflection\"><figcaption>Нагрузка — прогиб: "
-             "КК-ВИМ (итог), VIM-1, VIM-2, VIM-3 и эталон при каждом q</figcaption></figure>"
+             "КК-ВИМ (итог), Цикл 1, Цикл 2, Цикл 3 и эталон при каждом q</figcaption></figure>"
              if "load_series_png" in files else "")
-    return (f"<h2>6г. Нагрузка — прогиб (серия {series.series_id}): VIM-1–3 и эталон</h2>"
-            f"<p>Каждое q — отдельный расчёт; VIM-k при каждом q — из истории полушагов расчёта этой точки, не пересчёт "
+    return (f"<h2>6г. Нагрузка — прогиб (серия {series.series_id}): Циклы 1–3 и эталон</h2>"
+            f"<p>Каждое q — отдельный расчёт; Цикл k при каждом q — из истории полушагов расчёта этой точки, не пересчёт "
             f"по нагрузке. Файл: <code>{_e(files.get('load_series_vim_cycles', '—'))}</code></p>"
             f"<table class=\"h\"><tr>{head}</tr>\n{''.join(lines)}</table>\n{image}")
 
@@ -467,9 +472,11 @@ def write_d2_field_csv(outcome: RunOutcome, d2, path) -> Path:
     field = d2["field"]
     h_x, h_y = r.a / r.n_x, r.b / r.n_y
     header = [f"{name} [{unit}]" if unit else name for name, unit in D2_FIELD_COLUMNS]
-    comments = [f"# {d2_job.TITLE}: computed for this run in a separate process ({d2['method']})",
-                "# QA reference D2: the same discrete problem as KK-VIM CCCC (D-049.1, D-049.8); not a qualified result "
-                "of the plate model; nodes x = i h_x, y = j h_y; w = 0 on the boundary"]
+    ssss = d2_job.supports_of(d2) == "SSSS"
+    comments = [f"# {d2_job.title_of(d2)}: computed for this run in a separate process ({d2['method']})",
+                ("# SSSS full discrete solution of Pi_h (R4_NUMERICAL_SPEC 2.1): the same discrete problem as KK-VIM SSSS; not D2"
+                 if ssss else "# QA reference D2: the same discrete problem as KK-VIM CCCC (D-049.1, D-049.8)")
+                + "; not a qualified result of the plate model; nodes x = i h_x, y = j h_y; w = 0 on the boundary"]
     rows = ((i, j, i * h_x, j * h_y, float(field[i, j])) for i in range(field.shape[0]) for j in range(field.shape[1]))
     export._write_csv(Path(path), comments, header, rows)
     return Path(path)

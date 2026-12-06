@@ -5,7 +5,9 @@
 - the Navier worker (kkvim_navier_worker, started by the GUI as a separate process) imports kkvim_reference only: never
   kkvim or kkvim_gui; kkvim_gui never imports the worker, and the scientific packages never import it;
 - the D2 worker (kkvim_d2_worker, GUI-MULTIMETHOD-CCCC-D2-01) likewise: kkvim_reference only, never kkvim (the solver
-  whose result D2 is compared with) or kkvim_gui; neither the GUI nor the scientific packages nor the Navier worker import it.
+  whose result D2 is compared with) or kkvim_gui; neither the GUI nor the scientific packages nor the Navier worker import it;
+- the FEM worker (kkvim_fem_worker, GUI-VIM-N16-COMPARISON-01): NumPy, SciPy and scikit-fem only — never kkvim, kkvim_reference,
+  kkvim_gui or the other workers; no other package imports it, and the GUI never imports scikit-fem itself.
 
 Static analysis with ast, like tests/test_package_independence.py; no Qt needed.
 """
@@ -33,6 +35,25 @@ FORBIDDEN = (
     ("kkvim", "kkvim_d2_worker"),
     ("kkvim_reference", "kkvim_d2_worker"),
     ("kkvim_navier_worker", "kkvim_d2_worker"),
+    *((("kkvim_fem_worker", other) for other in ("kkvim", "kkvim_reference", "kkvim_gui", "kkvim_navier_worker", "kkvim_d2_worker"))),
+    *(((other, "kkvim_fem_worker") for other in ("kkvim", "kkvim_reference", "kkvim_gui", "kkvim_navier_worker", "kkvim_d2_worker"))),
+    ("kkvim_gui", "skfem"),
+    ("kkvim", "skfem"),
+    ("kkvim_reference", "skfem"),
+    # the SSSS full-discrete worker (KK-VIM-LIVE-LINEAR-COMPARISON-01): kkvim_reference only, like D2
+    ("kkvim_gui", "kkvim_ssss_fd_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim"),
+    ("kkvim_ssss_fd_worker", "kkvim_gui"),
+    ("kkvim_ssss_fd_worker", "kkvim_d2_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim_navier_worker"),
+    ("kkvim", "kkvim_ssss_fd_worker"),
+    ("kkvim_reference", "kkvim_ssss_fd_worker"),
+    ("kkvim_d2_worker", "kkvim_ssss_fd_worker"),
+    ("kkvim_navier_worker", "kkvim_ssss_fd_worker"),
+    # the two independent reference workers never import each other (KK-VIM-GUI-UNIFIED-COMPARISON-INTEGRATION-01)
+    ("kkvim_fem_worker", "kkvim_ssss_fd_worker"),
+    ("kkvim_ssss_fd_worker", "kkvim_fem_worker"),
+    ("kkvim_ssss_fd_worker", "skfem"),
 )
 
 

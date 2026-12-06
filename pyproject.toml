@@ -32,6 +32,9 @@ dependencies = [
 gui = [
     "PySide6-Essentials>=6.10.1",
     "pyqtgraph>=0.14.0",
+    # Live independent FEM reference of the GUI (kkvim_fem_worker; GUI-VIM-N16-COMPARISON-01): the Morley
+    # triangle of scikit-fem, pinned to the release used for the stored FEM benchmark (benchmarks_v1.json).
+    "scikit-fem==12.0.2",
 ]
 
 [project.gui-scripts]
@@ -48,7 +51,7 @@ gui-test = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/kkvim", "src/kkvim_reference", "src/kkvim_gui", "src/kkvim_navier_worker", "src/kkvim_d2_worker"]
+packages = ["src/kkvim", "src/kkvim_reference", "src/kkvim_gui", "src/kkvim_navier_worker", "src/kkvim_d2_worker", "src/kkvim_fem_worker", "src/kkvim_ssss_fd_worker"]
 
 [tool.pytest.ini_options]
 minversion = "8.4"

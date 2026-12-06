@@ -44,6 +44,7 @@ class StartView(QWidget):
     shearRequested = Signal()  # «Модель расчёта» → R8/R9: the separate window of D-072
     nonlinearRequested = Signal()  # «Модель расчёта» → R11: the separate window of D-071
     vkRequested = Signal(str)  # «Модель расчёта» → R10 / R12: the separate windows of D-073 / D-074
+    femRequested = Signal()  # the independent FEM (Morley) of the linear Kirchhoff-Love plate (GUI-VIM-N16-COMPARISON-01)
 
     def _models(self):
         """«Модель расчёта»: one choice of the six calculation models (Kirchhoff; Mindlin and Reddy in one window; R11; R10; R12); each opens its own input-and-run window."""
@@ -79,6 +80,12 @@ class StartView(QWidget):
                                         "CC-IMM / SS-M1, N = 1, МППУ → КК-МВИ → Ньютон полушага; RESEARCH / NOT_QUALIFIED")
         self.combined_button.clicked.connect(lambda: self.vkRequested.emit("R12"))
         card.body.addWidget(self.combined_button)
+        self.fem_button = QPushButton("Независимый МКЭ (Морли)…")  # the window title of GUI_DESIGN 23; the full text is the tooltip
+        self.fem_button.setMinimumHeight(36)
+        self.fem_button.setToolTip("Линейная пластина Кирхгофа — Лява. Отдельное окно независимого эталона МКЭ (D-015, D-076): scikit-fem, треугольник Морли, SSSS и CCCC, своя "
+                                   "сетка, нагрузки и сетки списком, сходимость по сетке, поля, моменты и напряжения; не решатель КК-ВИМ")
+        self.fem_button.clicked.connect(self.femRequested)
+        card.body.addWidget(self.fem_button)
         card.body.addWidget(label(MODELS_TEXT, "secondary", wrap=True))
         return card
 
@@ -120,7 +127,9 @@ class StartView(QWidget):
         left.addStretch(1)
         left_box = QWidget()
         left_box.setLayout(left)
-        left_box.setFixedWidth(340)
+        # 420: the six model buttons keep their whole text at the default font (340 cut the R10, R12 and FEM labels; seen on the
+        # installed build, KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01)
+        left_box.setFixedWidth(420)
         lay.addWidget(left_box)
 
         right = QVBoxLayout()

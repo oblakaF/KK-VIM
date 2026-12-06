@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kkvim_gui import placeholders, program_version
+from kkvim_gui import build_info, build_text, placeholders, program_version
 from kkvim_gui.backend import export
 from kkvim_gui.backend.kkvim_adapter import AdapterInputError, check_request
 from kkvim_gui.backend.process import SolverProcess
@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
     shearRequested = Signal()  # R8/R9 (D-072): the separate window of the plate theories
     nonlinearRequested = Signal()  # R11 (D-071): the separate nonlinear window
     vkRequested = Signal(str)  # R10 / R12 (D-073, D-074): the separate large-deflection windows ("R10" | "R12")
+    femRequested = Signal()  # the independent FEM window (GUI-VIM-N16-COMPARISON-01)
     settingsRequested = Signal()
     helpRequested = Signal()
 
@@ -139,6 +140,7 @@ class MainWindow(QMainWindow):
         self.start_view.shearRequested.connect(self.shearRequested)
         self.start_view.nonlinearRequested.connect(self.nonlinearRequested)
         self.start_view.vkRequested.connect(self.vkRequested)
+        self.start_view.femRequested.connect(self.femRequested)
         self.setup_view.runRequested.connect(self._start_run)
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
@@ -167,7 +169,12 @@ class MainWindow(QMainWindow):
             for i, key in enumerate(STATES, start=1):
                 QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.set_state(k))
         backend = "демонстрационные данные (TEST DATA)" if demo else "решатель KK-VIM"
-        bar.addPermanentWidget(label(f"{backend} · версия {program_version()}"))
+        version_label = label(f"{backend} · версия {program_version()} · {build_text()}")
+        info = build_info()
+        if info is not None:  # the full identification of the installed build (build_gui.ps1 stamp)
+            keys = ("git_commit", "git_branch", "git_dirty", "built", "fingerprint", "source", "python")
+            version_label.setToolTip(chr(10).join(f"{k}: {info.get(k)}" for k in keys))
+        bar.addPermanentWidget(version_label)
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self._new_shortcut)
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_project)
@@ -377,6 +384,8 @@ class MainWindow(QMainWindow):
         if self.runs.active is not None:
             return None
         snapshot = self.setup_model.state
+        if snapshot.compare:
+            return self._start_comparison(snapshot)
         if snapshot.series:
             return self._start_series(snapshot)
         if self.demo:
@@ -417,6 +426,27 @@ class MainWindow(QMainWindow):
             series = self.runs.start_series(snapshot, requests)
         except AdapterInputError as exc:
             self.setup_view.show_solver_problems([str(exc)])
+            return None
+        self.run_snapshot = snapshot
+        self.set_state("running")
+        return series
+
+    def _start_comparison(self, snapshot):
+        """A comparison of approximations VIM-N (GUI-VIM-N16-COMPARISON-01): one ordinary run per (load, N), each with its
+        actual N through its own route; every request is checked by kkvim first, a rejected one refuses the comparison."""
+        from kkvim_gui.model import approximations as ap
+
+        if self.demo or self.preview:
+            self.setup_view.show_solver_problems(["Сравнение приближений выполняется только решателем KK-VIM в полной версии."])
+            return None
+        items = ap.comparison_requests(snapshot)
+        if not items:
+            self.setup_view.show_solver_problems(["Форма содержит ошибки: сравнение не запущено."])
+            return None
+        try:
+            series = self.runs.start_comparison(snapshot, items)
+        except AdapterInputError as exc:
+            self.setup_view.show_solver_problems([p.strip() for p in str(exc).split("; ")])
             return None
         self.run_snapshot = snapshot
         self.set_state("running")
@@ -498,6 +528,14 @@ class MainWindow(QMainWindow):
 
     def _confirm_stop(self, run_id):
         run = self.runs.get(run_id)
+        series = None if run is None or run.series_id is None else self.runs.get_series(run.series_id)
+        if run is not None and not run.active and series is not None and series.active and series.stage == "fem":
+            answer = QMessageBox.question(self, "Остановить МКЭ", "Остановить независимый МКЭ сравнения? Результаты КК-ВИМ "
+                                          "сохраняются; значения МКЭ для оставшихся нагрузок не будут получены.",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes:
+                self.runs.stop_series(series.series_id)
+            return
         d2_running = run is not None and getattr(run, "_d2_job", None) is not None
         answer = QMessageBox.question(
             self,

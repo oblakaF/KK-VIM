@@ -152,9 +152,18 @@ try {
                  "assert kkvim_d2_worker.__file__.startswith(sys.prefix); print('kkvim-gui ok')"
         Invoke-Checked "import check" { & $stagingPython -c $probe }
         Test-Program $staging
+        # the commit of the sources (shown in the status bar of the program as its build identification); "unknown" without git
+        $commit = "unknown"; $branch = ""; $dirty = $false
+        try {
+            $commit = (git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+            $branch = (git -C $root rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
+            $dirty = [bool]((git -C $root status --porcelain --untracked-files=no -- src pyproject.toml uv.lock 2>$null) -join "")
+            if (-not $commit) { $commit = "unknown" }
+        } catch { $commit = "unknown" }
         $stamp = [ordered]@{
             fingerprint = $source.fingerprint; files = $source.files; python = $Python; built = (Get-Date).ToString("s")
             source = $root; wheel = $wheel.Name; uv = ((uv --version) -join " ")
+            git_commit = $commit; git_branch = $branch; git_dirty = $dirty
         }
         $stamp | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging $stampName) -Encoding UTF8
     }

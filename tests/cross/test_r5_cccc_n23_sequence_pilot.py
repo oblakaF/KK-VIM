@@ -186,7 +186,19 @@ def test_paths_import_only_their_package():
             assert "'kkvim.cccc" not in dump and "'kkvim.c" not in dump
 
 
-def test_production_guard_of_s3_unchanged():
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
+
+
+def test_production_guard_of_s3_unchanged(monkeypatch):
+    """D-075: production opens s = 3 only through the certificate of the run; a gate that does not pass stops before the QR as before."""
+    refuse_the_gate(monkeypatch)
     res = cn.run_cccc_n23_physical(1.0, 1.0, 0.01, 2.1e11, 0.3, 1000.0, 12, 12, 2, 8)
     assert res.status == cn.STOPPED_RANK_GUARD_UNCERTIFIED and len(res.steps) == 3
     assert res.steps[2].qr_executed is False and res.steps[2].G is None and res.steps[2].V is None

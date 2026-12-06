@@ -18,8 +18,11 @@ Method parameters (from kkvim, the single source of their defaults):
   A change of N resets the choice to normative, so that a research run is never started implicitly.
 - SSSS, N = 4–6 — research only (``kkvim.research_ssss``, D-056.7): the run needs the explicit research
   choice ``ssss_research`` and the exact number of half-steps (the field "half_steps");
-- CCCC, N = 1–6 — research only: the number of half-steps is a choice (N = 1: s = 1…8; N = 2–6: s = 1 or 2;
-  s = 2 runs under the solver's RN-5 and RT-7, s >= 3 is not offered).
+- CCCC, N = 1–6 — research only: the number of half-steps is a choice (N = 1: s = 1…8; N = 2–6: K = 1…32 (D-075.5);
+  s = 2 runs under the solver's RN-5 and RT-7, s = 3…K only through the solver's certificate of the exact sequence of the run
+  (D-075, connected to the GUI by D-077)). The certificate's engineering parameters (D-075.2: P bits, time and memory limits)
+  are ``cert_bits``, ``cert_time_limit_s``, ``cert_memory_limit_mb`` — the production defaults unless changed; they are passed
+  only to a certified request (K >= 3) and recorded with its result.
 A change of N or of the supports resets every research choice (normative R4, no N = 4–6 research, s = 1 for CCCC).
 
 Load: one uniform load q, or a load series (``load_mode == "series"``): the field "q_series" holds several values of q
@@ -32,14 +35,25 @@ within SERIES_MIN…SERIES_MAX; the result is the ordinary text of "q_series", c
 
 Independent method for comparison (GUI-MULTIMETHOD-CCCC-D2-01): ``with_d2`` — for CCCC, also compute «МКР — двумерный
 (D2)» (the QA reference D2 of the same discrete problem, ``backend.d2_job``) for the same plate and grid, in its own
-process after the KK-VIM run (for a series: at every q). On by default; it applies to CCCC only: SSSS keeps the Navier
-reference and D2 (the clamped-plate scheme) is never offered for SSSS. It does not enter the RunRequest of the solver.
+process after the KK-VIM run (for a series: at every q). On by default; it applies to CCCC only. For SSSS
+(KK-VIM-LIVE-LINEAR-COMPARISON-01) the separate choice ``with_fd_ssss`` (off by default, the same place in the form) computes the
+full discrete solution of the accepted SSSS functional Pi_h (``kkvim_ssss_fd_worker``) on the same grid, next to the Navier
+reference (continuum); D2 (the clamped-plate scheme) is never used for SSSS, and the two schemes are never mixed. Neither enters
+the RunRequest of the solver.
 
 Results and comparison (GUI-OWNER-COMPARISON-SELECT-01): ``display`` — the curves shown after the run (KK-VIM last
-half-step, VIM-1/2/3 = the completed full cycles k = 1, 2, 3, s = 2k of the same run (D-030), Navier, D2). It is a
+half-step, «Цикл 1/2/3» = the completed full cycles k = 1, 2, 3, s = 2k of the same run (D-030; formerly labelled
+"VIM-1/2/3" — the owner's decision of 2026-12-02 reserves VIM-N for the approximation with N terms), Navier, D2). It is a
 DISPLAY choice only: it never enters the RunRequest or the configuration, never starts or stops a computation, never
 changes a research choice and is not reset with N. ``display_options`` states before the run which curves the chosen
 route can give and why the others cannot (from the route's recorded history; nothing is promised by a checkbox).
+
+Comparison of approximations (GUI-VIM-N16-COMPARISON-01, ``model.approximations``): ``compare`` with the selected N in
+``approximations`` runs every VIM-N as its own run through its own route (one load or every load of the series). The
+budgets that differ between routes are separate explicit choices: ``cmp_r4_mode`` / ``cmp_r4_half_steps`` (SSSS N = 2–3),
+``cmp_ssss_research`` / ``cmp_r46_half_steps`` (SSSS N = 4–6, D-056.7), ``cmp_cccc_s1`` (CCCC N = 1, s = 1…8) and
+``cmp_cccc_s26`` (CCCC N = 2–6, K = 1…32, D-075). N = 1 of SSSS uses the R3 stopping fields of the form. The single-run fields
+(N, r4_mode, ssss_research, cccc_half_steps, half_steps) are not used by a comparison and keep their meaning.
 """
 
 from dataclasses import dataclass, field, replace
@@ -47,8 +61,8 @@ from decimal import Decimal, InvalidOperation, localcontext
 
 from kkvim_gui import placeholders
 from kkvim_gui.backend import units
-from kkvim_gui.backend.kkvim_adapter import DEFAULTS, N_AVAILABLE, dense_problem
-from kkvim_gui.backend.request import (CCCC_HALF_STEPS, CCCC_ROUTES, R4_MODES, R4_NORMATIVE, R4_RESEARCH_FIXED,
+from kkvim_gui.backend.kkvim_adapter import CERTIFICATE_DEFAULTS, DEFAULTS, N_AVAILABLE, dense_problem
+from kkvim_gui.backend.request import (CCCC_HALF_STEPS, CCCC_ROUTES, CERTIFIED_FROM, R4_MODES, R4_NORMATIVE, R4_RESEARCH_FIXED,
                                       R4_RESEARCH_MODES, R4_RESEARCH_STOP, ROUTE_CCCC_N1, ROUTE_R3, ROUTE_R4, ROUTE_SSSS_N46,
                                       SUPPORTS, TRANSFORMS, RunRequest,
                                       route_of)
@@ -100,14 +114,16 @@ R4_MODE_TEXT = {
 }
 DISPLAY_KEYS = ("kkvim", 1, 2, 3, "navier", "d2")  # the series / cycles tab curve keys (k = cycle)
 DISPLAY_ALL = frozenset(DISPLAY_KEYS)
-DISPLAY_TITLES = {
+DISPLAY_TITLES = {  # keys 1, 2, 3: the completed full cycles k of one run (never approximation ranks VIM-N)
     "kkvim": "КК-ВИМ: последний полушаг",
-    1: "ВИМ-1 — k=1, s=2",
-    2: "ВИМ-2 — k=2, s=4",
-    3: "ВИМ-3 — k=3, s=6",
+    1: "Цикл 1 — k=1, s=2",
+    2: "Цикл 2 — k=2, s=4",
+    3: "Цикл 3 — k=3, s=6",
     "navier": "Навье — эталон для SSSS",
-    "d2": "МКР — двумерный (D2) — сравнение для CCCC",
+    "d2": "МКР — двумерный: D2 для CCCC, полная дискретная задача Π_h для SSSS",
 }
+CMP_FEM_MESH_DEFAULT, CMP_FEM_MESH_RANGE = 32, (2, 256)  # the live FEM mesh of a comparison (fem_job.MESH_MIN/MAX)
+CMP_R46_DEFAULT = 40  # = kkvim.research_ssss.S_STUDY, the largest s of the study of N = 4-6 (D-056.7); shown and editable
 RESEARCH_RULE_TEXT = {  # stopping of the research continuation; shown only while it is chosen
     R4_RESEARCH_STOP: "Остановка по стабилизации поля (D-048.3)",
     R4_RESEARCH_FIXED: "Фиксированное число полушагов (дополнение к D-048)",
@@ -259,8 +275,24 @@ class SetupState:
     ssss_research: bool = False  # SSSS N = 4-6: the explicit research choice (D-056.7)
     cccc_half_steps: int = 1  # CCCC: the exact number of half-steps; s = 1 by default (no continuation)
     load_mode: str = "single"  # "single": one load q; "series": the loads of "q_series", one run each
-    with_d2: bool = True  # CCCC: also «МКР — двумерный (D2)» for the same plate and grid (never for SSSS)
+    with_d2: bool = True  # CCCC: also «МКР — двумерный (D2)» for the same plate and grid
+    with_fd_ssss: bool = False  # SSSS: also the full discrete solution of Pi_h for the same plate and grid (off by default)
     display: frozenset = DISPLAY_ALL  # curves shown after the run: a display choice only, never a computation
+    # comparison of approximations VIM-N (model.approximations); off by default
+    compare: bool = False
+    approximations: frozenset = frozenset({1, 2, 3})
+    cmp_r4_mode: str = DEFAULTS["r4_mode"]  # SSSS N = 2-3; normative D-047 unless chosen explicitly
+    cmp_r4_half_steps: int = DEFAULTS["half_steps"]  # SSSS N = 2-3: limit (or exact number in the fixed mode)
+    cmp_ssss_research: bool = False  # SSSS N = 4-6: the explicit research choice (D-056.7)
+    cmp_r46_half_steps: int = CMP_R46_DEFAULT  # SSSS N = 4-6: the exact number of half-steps (<= 40, D-056.7)
+    cmp_cccc_s1: int = 1  # CCCC N = 1: s = 1...8 (D-061)
+    cmp_cccc_s26: int = 1  # CCCC N = 2-6: K = 1...32 (s = 2 guarded by RN-5/RT-7, s >= 3 certified; D-065, D-068, D-075)
+    cmp_fem: bool = False  # also the live independent FEM (Morley, kkvim_fem_worker) at every load of the comparison
+    cmp_fem_mesh: int = CMP_FEM_MESH_DEFAULT  # its own mesh m x m cells (two triangles each), independent of the grid
+    # CCCC N = 2-6, K >= 3 (single run and comparison): engineering parameters of the certificate (D-075.2); production defaults
+    cert_bits: int = CERTIFICATE_DEFAULTS.bits
+    cert_time_limit_s: float = CERTIFICATE_DEFAULTS.time_limit_s
+    cert_memory_limit_mb: float = CERTIFICATE_DEFAULTS.memory_limit_mb
 
     def with_text(self, key, text):
         return replace(self, texts={**self.texts, key: text})
@@ -281,17 +313,51 @@ class SetupState:
             raise ValueError(f"unknown transform {choices['transform']!r}")
         if "with_d2" in choices and not isinstance(choices["with_d2"], bool):
             raise ValueError(f"with_d2 must be True or False, got {choices['with_d2']!r}")
+        if "with_fd_ssss" in choices and not isinstance(choices["with_fd_ssss"], bool):
+            raise ValueError(f"with_fd_ssss must be True or False, got {choices['with_fd_ssss']!r}")
         if "load_mode" in choices and choices["load_mode"] not in LOAD_MODES:
             raise ValueError(f"unknown load mode {choices['load_mode']!r}")
         if "display" in choices:
             choices["display"] = frozenset(choices["display"])
             if not choices["display"] <= DISPLAY_ALL:
                 raise ValueError(f"unknown curves {sorted(map(str, choices['display'] - DISPLAY_ALL))}")
+        if "approximations" in choices:
+            choices["approximations"] = frozenset(choices["approximations"])
+            if not choices["approximations"] <= frozenset(N_VALUES):
+                raise ValueError(f"unknown approximations {sorted(choices['approximations'])}")
+        for key, allowed in (("cmp_r4_mode", R4_MODES), ("cmp_cccc_s1", CCCC_HALF_STEPS[ROUTE_CCCC_N1]),
+                             ("cmp_cccc_s26", CCCC_HALF_STEPS["cccc_n23"])):
+            if key in choices and choices[key] not in allowed:
+                raise ValueError(f"{key}: {choices[key]!r} is not offered")
+        for key, top in (("cmp_r4_half_steps", DEFAULTS["half_steps"]), ("cmp_r46_half_steps", CMP_R46_DEFAULT)):
+            if key in choices and (isinstance(choices[key], bool) or not isinstance(choices[key], int) or not 1 <= choices[key] <= top):
+                raise ValueError(f"{key}: {choices[key]!r} outside 1…{top}")
+        if "cmp_fem_mesh" in choices:
+            v = choices["cmp_fem_mesh"]
+            if isinstance(v, bool) or not isinstance(v, int) or not CMP_FEM_MESH_RANGE[0] <= v <= CMP_FEM_MESH_RANGE[1]:
+                raise ValueError(f"cmp_fem_mesh: {v!r} outside {CMP_FEM_MESH_RANGE[0]}…{CMP_FEM_MESH_RANGE[1]}")
+        for key in ("compare", "cmp_ssss_research", "cmp_fem"):
+            if key in choices and not isinstance(choices[key], bool):
+                raise ValueError(f"{key} must be True or False")
+        if "cert_bits" in choices and (isinstance(choices["cert_bits"], bool) or not isinstance(choices["cert_bits"], int)
+                                       or choices["cert_bits"] < 1):
+            raise ValueError(f"cert_bits: {choices['cert_bits']!r} is not a whole number >= 1")
+        for key in ("cert_time_limit_s", "cert_memory_limit_mb"):
+            if key in choices:
+                v = choices[key]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v < float("inf"):
+                    raise ValueError(f"{key}: {v!r} is not a finite number > 0")
+                choices[key] = float(v)
         changed = any(key in choices and choices[key] != getattr(self, key) for key in ("N", "supports"))
         if changed:  # no implicit research continuation after a change of N or of the supports (D-048.5, D-056.7)
             choices.setdefault("r4_mode", R4_NORMATIVE)
             choices.setdefault("ssss_research", False)
             choices.setdefault("cccc_half_steps", 1)
+        if "supports" in choices and choices["supports"] != self.supports:  # no implicit research in a comparison either
+            choices.setdefault("cmp_r4_mode", R4_NORMATIVE)
+            choices.setdefault("cmp_ssss_research", False)
+            choices.setdefault("cmp_cccc_s1", 1)
+            choices.setdefault("cmp_cccc_s26", 1)
         state = replace(self, **choices)
         if state.supports == "CCCC" and state.cccc_half_steps not in cccc_half_steps_of(state.N):
             raise ValueError(f"CCCC, N = {state.N}: {state.cccc_half_steps!r} half-steps are not offered")
@@ -315,15 +381,45 @@ class SetupState:
         return self.load_mode == "series"
 
     @property
+    def certified(self):
+        """True if a run of this form asks for the certified continuation of D-075 (CCCC, N = 2-6, K >= 3; in a comparison: some
+        selected N >= 2 with cmp_cccc_s26 >= 3)."""
+        if self.supports != "CCCC":
+            return False
+        if self.compare:
+            return self.cmp_cccc_s26 >= CERTIFIED_FROM and any(n >= 2 for n in self.approximations)
+        return self.N >= 2 and self.cccc_half_steps >= CERTIFIED_FROM
+
+    @property
+    def certificate_default(self):
+        """True if the certificate parameters are the production defaults of kkvim."""
+        d = CERTIFICATE_DEFAULTS
+        return (self.cert_bits, self.cert_time_limit_s, self.cert_memory_limit_mb) == (d.bits, d.time_limit_s, d.memory_limit_mb)
+
+    def certificate_choice(self):
+        """{bits, time_limit_s, memory_limit_mb} of the certificate parameters (D-075.2) as chosen."""
+        return {"bits": self.cert_bits, "time_limit_s": self.cert_time_limit_s, "memory_limit_mb": self.cert_memory_limit_mb}
+
+    @property
     def d2(self):
-        """True if «МКР — двумерный (D2)» is computed with the run: CCCC and the choice is on."""
-        return self.supports == "CCCC" and self.with_d2
+        """True if the two-dimensional finite-difference solution is computed with the run (D2 for CCCC, the full discrete
+        solution of Pi_h for SSSS) and the choice is on."""
+        return (self.supports == "CCCC" and self.with_d2) or (self.supports == "SSSS" and self.with_fd_ssss)
+
+    @property
+    def scopes(self):
+        """The parameter groups that take part: the scope of N, or of every selected approximation of a comparison."""
+        if self.compare:
+            return {scope_of(n, self.supports) for n in self.approximations}
+        return {self.scope}
 
     def active_fields(self):
-        """Fields that take part in a run of the current supports, N and load mode, in form order."""
-        scope = self.scope
-        skip = "q" if self.series else "q_series"
-        return [key for key, spec in FIELDS.items() if ("all" in spec.scope or scope in spec.scope) and key != skip]
+        """Fields that take part in a run of the current supports, N (or approximations) and load mode, in form order.
+
+        A comparison takes the half-steps of R4 and of SSSS N = 4-6 from its own choices, never from "half_steps"."""
+        scopes = self.scopes
+        skip = {"q" if self.series else "q_series"} | ({"half_steps"} if self.compare else set())
+        return [key for key, spec in FIELDS.items() if ("all" in spec.scope or scopes & set(spec.scope)) and key not in skip]
 
 
 @dataclass(frozen=True)
@@ -342,7 +438,7 @@ def display_of(state):
 def display_options(state):
     """[DisplayOption] of DISPLAY_KEYS for the current form, before any run (Qt-free).
 
-    Cycles: VIM-k is the state s = 2k of THIS run, read after the run from its half-step history; only the routes that
+    Cycles: Цикл k is the state s = 2k of THIS run, read after the run from its half-step history; only the routes that
     record the centre value per half-step can give it (R3 for SSSS N = 1: w̄ at the centre; CCCC: α at the centre). The
     centre (a/2, b/2) must be a grid node. The run may still end before s = 2k: the analysis window then states why.
     """
@@ -359,7 +455,7 @@ def display_options(state):
         if route in (ROUTE_R4, ROUTE_SSSS_N46):
             name = "R4 (N = 2–3)" if route == ROUTE_R4 else "исследования SSSS N = 4–6"
             return False, (f"маршрут {name} записывает на каждом полушаге только max|w|, не прогиб в центре; "
-                           "VIM-1–3 не вычисляются и не подменяются итоговым полем")
+                           "Циклы 1–3 не вычисляются и не подменяются итоговым полем")
         if odd:
             return False, "центр (a/2, b/2) не узел сетки (nₓ или nᵧ нечётно); значение не интерполируется"
         if route == ROUTE_R3:
@@ -369,11 +465,12 @@ def display_options(state):
             return True, (f"w̄ в центре на полушаге s = {s} из истории R3, если расчёт выполнит s = {s} "
                           "(критерий остановки может остановить его раньше)")
         steps = state.cccc_half_steps
-        if route != ROUTE_CCCC_N1 and s > 2:
-            return False, f"маршрут CCCC, N = {N} допускает не более s = 2 (RN-5, RT-7); s = {s} не вычисляется"
         if steps < s:
             return False, f"выбрано полушагов s = {steps} < {s}"
-        guard = " после проверок RN-5 и RT-7 этого расчёта" if route != ROUTE_CCCC_N1 else ""
+        guard = ""
+        if route != ROUTE_CCCC_N1:
+            guard = (" после проверок RN-5 и RT-7 этого расчёта" if s == 2 else
+                     " по сертификату D-075 этого расчёта (защитная остановка или отказ сертификата оставляют только диагностику)")
         return True, f"α в центре на полушаге s = {s} из истории CCCC{guard}"
 
     for k in (1, 2, 3):
@@ -381,8 +478,10 @@ def display_options(state):
     if state.supports == "SSSS":
         out.append(DisplayOption("navier", DISPLAY_TITLES["navier"], True,
                                  "рассчитывается автоматически в отдельном процессе для каждого q; флажок — только показ"))
-        out.append(DisplayOption("d2", DISPLAY_TITLES["d2"], False,
-                                 "для SSSS: D2 — сравнение для CCCC; эталон SSSS — Навье"))
+        out.append(DisplayOption("d2", DISPLAY_TITLES["d2"], state.with_fd_ssss,
+                                 "полная дискретная задача Π_h SSSS будет рассчитана в отдельном процессе (флажок «МКР — "
+                                 "двумерный SSSS» в «Граничные условия»)" if state.with_fd_ssss else
+                                 "не будет рассчитана: не выбран флажок «МКР — двумерный SSSS» в «Граничные условия»"))
     else:
         out.append(DisplayOption("navier", DISPLAY_TITLES["navier"], False,
                                  "решение Навье относится только к шарнирному опиранию SSSS"))
@@ -402,6 +501,17 @@ def validate(state):
             errors[key] = error
     if state.supports not in SUPPORTS:
         errors["supports"] = f"Неизвестное закрепление {state.supports!r}"
+    if state.compare:
+        if not state.approximations:
+            errors["approximations"] = "Выберите хотя бы одно приближение VIM-N."
+        if "r46" in state.scopes and not state.cmp_ssss_research:
+            errors["research"] = ("SSSS, N = 4–6 — только исследование (D-056.7): включите исследовательский путь N = 4–6 в блоке "
+                                  "«Приближения VIM-N» или снимите выбор VIM-4…VIM-6.")
+        if "r4" in state.scopes and "n_x" not in errors and "n_y" not in errors:
+            dense = dense_problem(state.transform, _value(state, "n_x"), _value(state, "n_y"))
+            if dense:
+                errors["transform"] = dense
+        return errors
     if state.scope == "r46" and not state.ssss_research:
         errors["research"] = RESEARCH_REQUIRED
     if state.scope == "r4" and "n_x" not in errors and "n_y" not in errors:
@@ -429,7 +539,26 @@ def to_config(state):
         return {"value": value, "unit": state.units[key]} if FIELDS[key].units else value
 
     method = {"N": state.N, "n_x": quantity("n_x"), "n_y": quantity("n_y"), "route": state.route}
-    if state.scope == "r3":
+    if state.compare:
+        from kkvim_gui.model import approximations as ap
+
+        method = {"n_x": quantity("n_x"), "n_y": quantity("n_y"), "approximations": [
+            {"N": n, "route": route_of(state.supports, n)} for n in sorted(state.approximations)]}
+        scopes = state.scopes
+        if "r3" in scopes:
+            method["r3"] = {**{k: quantity(k) for k in ("tol_inf", "tol_E", "s_min", "s_max")}, "strict": state.strict}
+        if "r4" in scopes:
+            method["r4"] = {"r4_mode": state.cmp_r4_mode, "transform": state.transform, "half_steps": state.cmp_r4_half_steps}
+        if "r46" in scopes:
+            method["r46"] = {"ssss_research": state.cmp_ssss_research, "half_steps": state.cmp_r46_half_steps}
+        if state.supports == "CCCC":
+            method["cccc"] = {"half_steps_N1": state.cmp_cccc_s1, "half_steps_N2_6": state.cmp_cccc_s26}
+            if state.certified:  # D-075.2: recorded only for a certified budget (earlier configurations are unchanged)
+                method["cccc"]["certificate"] = state.certificate_choice()
+        method["independent_fem"] = {"enabled": state.cmp_fem, "mesh": [state.cmp_fem_mesh, state.cmp_fem_mesh],
+                                     "method": "kkvim_fem_worker: scikit-fem 12.0.2, Morley triangle"}
+        method["note"] = ap.OWNER_NOTE
+    elif state.scope == "r3":
         method.update({k: quantity(k) for k in ("tol_inf", "tol_E", "s_min", "s_max")}, strict=state.strict)
     elif state.scope == "r4":
         method.update(r4_mode=state.r4_mode, transform=state.transform, half_steps=quantity("half_steps"))
@@ -437,7 +566,12 @@ def to_config(state):
         method.update(ssss_research=state.ssss_research, half_steps=quantity("half_steps"))
     else:
         method.update(half_steps=state.cccc_half_steps)
-        method["independent_d2"] = state.d2  # «МКР — двумерный (D2)» for the same plate and grid
+        if state.certified:
+            method["certificate"] = state.certificate_choice()
+    # Two-dimensional FD for the same plate and grid: D2 (CCCC, always recorded as before) / Pi_h (SSSS, recorded only when
+    # chosen), so the run_config of every earlier SSSS project (which has no such key) is still the one its setup gives.
+    if state.supports == "CCCC" or state.d2:
+        method["independent_d2"] = state.d2
     return {
         "geometry": {k: quantity(k) for k in ("a", "b", "h")},
         "material": {"E": quantity("E"), "nu": quantity("nu")},
@@ -479,25 +613,36 @@ def to_request(state):
     if state.scope == "r46":
         return RunRequest(**common, half_steps=_value(state, "half_steps"), ssss_research=state.ssss_research)
     if state.scope == "cccc":
-        return RunRequest(**common, half_steps=state.cccc_half_steps)
+        if not state.certified or state.certificate_default:
+            return RunRequest(**common, half_steps=state.cccc_half_steps)
+        return RunRequest(**common, half_steps=state.cccc_half_steps, cert_bits=state.cert_bits,
+                          cert_time_limit_s=state.cert_time_limit_s, cert_memory_limit_mb=state.cert_memory_limit_mb)
     return RunRequest(**common, r4_mode=state.r4_mode, transform=state.transform,
                       half_steps=_value(state, "half_steps"))
 
 
 def method_text(state):
+    if state.compare:
+        chosen = ", ".join(f"VIM-{n}" for n in sorted(state.approximations)) or "—"
+        return f"КК-ВИМ, сравнение приближений: {chosen} (каждое — отдельный расчёт со своим N) · {state.supports} · {state.theory}"
     if state.scope == "cccc":
         d2 = " · + МКР — двумерный (D2) для сравнения" if state.d2 else ""
-        return (f"КК-ВИМ, N = {state.N} · CCCC, исследование, s = {state.cccc_half_steps} · RESEARCH_ONLY / PROVISIONAL / "
+        cert = ""
+        if state.certified:
+            cert = (f" · сертификат D-075 (P = {state.cert_bits} бит" + (", по умолчанию)" if state.certificate_default else
+                                                                         f", пределы {state.cert_time_limit_s:g} с, {state.cert_memory_limit_mb:g} МБ)"))
+        return (f"КК-ВИМ, N = {state.N} · CCCC, исследование, s = {state.cccc_half_steps}{cert} · RESEARCH_ONLY / PROVISIONAL / "
                 f"NOT_QUALIFIED · {state.theory}{d2}")
+    fd = " · + МКР — двумерный SSSS (Π_h) для сравнения" if state.d2 else ""
     if state.scope == "r46":
         chosen = "выбрано" if state.ssss_research else "не выбрано"
-        return f"КК-ВИМ, N = {state.N} · SSSS, исследование N = 4–6 ({chosen}) · RESEARCH_ONLY · {state.theory}"
+        return f"КК-ВИМ, N = {state.N} · SSSS, исследование N = 4–6 ({chosen}) · RESEARCH_ONLY · {state.theory}{fd}"
     if state.N == 1:
         strict = " · строгий режим" if state.strict else ""
-        return f"КК-ВИМ, N = 1 · R3 (принятый решатель){strict} · {state.theory}"
+        return f"КК-ВИМ, N = 1 · R3 (принятый решатель){strict} · {state.theory}{fd}"
     mode = {R4_RESEARCH_STOP: "исследовательский D-048", R4_RESEARCH_FIXED: "фиксированное число полушагов",
             R4_NORMATIVE: "нормативный D-047"}[state.r4_mode]
-    return f"КК-ВИМ, N = {state.N} · R4, {mode}, {state.transform} · {state.theory}"
+    return f"КК-ВИМ, N = {state.N} · R4, {mode}, {state.transform} · {state.theory}{fd}"
 
 
 def summary_rows(state):
