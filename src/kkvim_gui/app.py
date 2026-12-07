@@ -238,6 +238,10 @@ class GuiApplication:
             panel.banner_note.setVisible(False)
         for shortcut in panel.findChildren(QShortcut):  # F5 of the main window runs the chosen model (no ambiguous shortcut)
             shortcut.setEnabled(False)
+        from PySide6.QtWidgets import QFormLayout
+
+        for form in panel.findChildren(QFormLayout):  # a long label must not push its field out of the page
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.model_panels[key] = panel
         return panel
 

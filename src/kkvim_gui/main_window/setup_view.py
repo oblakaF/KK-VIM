@@ -123,9 +123,9 @@ MODEL_TITLE = "Модель расчёта"
 MODEL_PANEL_NOTE = "Ввод, запуск и ход расчёта модели — ниже; результаты открываются в окне анализа модели."
 R4_MODE_LABEL = "Режим SSSS, N = 2–3"
 R4_MODE_CHOICE = {  # the three modes of N = 2-3: the research continuation only by this explicit choice (D-048.5)
-    R4_NORMATIVE: "Один полушаг — нормативный D-047",
-    R4_RESEARCH_STOP: "Исследование: до стабилизации поля (D-048.3)",
-    R4_RESEARCH_FIXED: "Исследование: заданное число полушагов",
+    R4_NORMATIVE: "Один полушаг (D-047)",
+    R4_RESEARCH_STOP: "Исследование до стабилизации",
+    R4_RESEARCH_FIXED: "Исследование: ровно s полушагов",
 }
 R4_EFFECTIVE = {
     R4_NORMATIVE: "Выполняется ровно s = 1; число полушагов не используется.",
