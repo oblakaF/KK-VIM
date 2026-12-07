@@ -147,7 +147,7 @@ HISTORY_COLUMNS = (
 
 def add_parser(commands) -> None:
     run = commands.add_parser(
-        "run-cccc-n46", help="расчёт CCCC, N = 4, 5 или 6, полушаги s = 1 и s = 2; только исследование (D-067, D-068)",
+        "run-cccc-n46", help="расчёт CCCC, N = 4, 5 или 6, полушаги s = 1…32; только исследование (D-067, D-068, D-075)",
         description="CCCC, q = const, N = 4, 5 или 6, режим FIXED_HALF_STEPS_RESEARCH (D-067, D-068). Полушаг s = 1 на всей области D-067 "
                     f"(сетки до {cn.N_MAX}); s = 2 (X-полушаг) только при n_x, n_y ≤ {cn.S2_GRID_MAX} после сертификатов RN-5 и RT-7; s ≥ 3 — "
                     "только по сертификату точной последовательности этого расчёта (D-075). Результат всегда RESEARCH_ONLY / PROVISIONAL / "

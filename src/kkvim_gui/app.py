@@ -230,6 +230,12 @@ class GuiApplication:
         else:
             return None
         panel.setWindowFlags(Qt.WindowType.Widget)  # a page of the main window, not a separate window
+        from kkvim_gui.widgets.common import Note
+
+        notes = panel.findChildren(Note)
+        panel.banner_note = notes[0] if notes else None  # the long model note: collapsed under «Подробности модели»
+        if panel.banner_note is not None:
+            panel.banner_note.setVisible(False)
         for shortcut in panel.findChildren(QShortcut):  # F5 of the main window runs the chosen model (no ambiguous shortcut)
             shortcut.setEnabled(False)
         self.model_panels[key] = panel

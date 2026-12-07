@@ -152,7 +152,7 @@ def test_cccc_comparison_d2_once_stored_fem_and_protective_stop(main, qtbot):
     assert [p.requested_s for p in data.points] == [2, 2, 2] and [p.s for p in data.points] == [2, 2, 2]
     w = ApproximationWindow(Session(settings=None), data)
     qtbot.addWidget(w)
-    assert "stored_FEM" in w.ld_figure.items and "сохранённые данные (не рассчитывались)" in w.ld_figure.specs[-1][1]
+    assert "stored_FEM" in w.ld_figure.items and w.ld_figure.specs[-1][1] == "FEM (архив)"  # short legend: archive
 
 
 def test_stop_cancels_the_rest_and_runs_open_individually(main, qtbot, tmp_path):

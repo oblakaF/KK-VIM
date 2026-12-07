@@ -147,6 +147,24 @@ class CycleTable:
                 "решатель заново не вызывался")
 
 
+def centre_series(outcome):
+    """(s, w_c in m) of every completed half-step whose centre value the solver recorded (the key of its route, SOURCES), in the
+    order of the history; [] if the route records none or the centre is not a node. Nothing is interpolated or substituted
+    (KK-VIM-GUI-USER-WORKFLOW-01, 5: the actual centre deflection, never max|w|)."""
+    source = SOURCES.get(outcome.solver)
+    r = outcome.request
+    if source is None or not outcome.D:
+        return []
+    key, norm = source
+    length = r.a if norm == "a" else min(r.a, r.b)
+    out = []
+    for row in outcome.history:
+        value = row.get(key)
+        if row.get("s") is not None and isinstance(value, float):
+            out.append((int(row["s"]), value * r.q * length ** 4 / outcome.D))
+    return out
+
+
 def _reference(outcome, navier, d2):
     """(kind, state, reason, w_m) of the independent reference associated with the run."""
     supports = outcome.request.supports

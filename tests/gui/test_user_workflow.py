@@ -138,3 +138,27 @@ def test_r4_research_offers_cycles_before_the_run():
     assert not {o.key: o for o in display_options(st4)}[3].possible
     normative = SetupState().with_choice(N=2).with_text("n_x", "16").with_text("n_y", "8")
     assert not any(o.possible for o in display_options(normative) if o.key in (1, 2, 3))
+
+
+def test_the_iteration_tab_draws_the_recorded_centre_and_states_an_empty_graph(qtbot):
+    from kkvim_gui.analysis.results import HistoryTab
+    from kkvim_gui.backend import kkvim_adapter, vim_cycles
+    from kkvim_gui.session import Session
+
+    st = SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "16").with_text("n_y", "8").with_text("half_steps", "5")
+    o = kkvim_adapter.execute(to_request(st))
+    tab = HistoryTab(Session(settings=None), o)
+    qtbot.addWidget(tab)
+    assert [s for s, _ in tab.centre_points] == [1, 2, 3, 4, 5] and tab.centre_empty.isHidden()
+    rows = {row["s"]: row for row in o.history}
+    assert all(abs(w - rows[s]["w_centre"]) <= 4 * 2.0**-53 * abs(w) for s, w in tab.centre_points)
+    assert tab.centre_points[-1][1] == vim_cycles.centre_series(o)[-1][1]
+    normative = kkvim_adapter.execute(to_request(SetupState().with_choice(N=2).with_text("n_x", "16").with_text("n_y", "8")))
+    tab = HistoryTab(Session(settings=None), normative)
+    qtbot.addWidget(tab)
+    assert not tab.empty.isHidden() and "один полушаг" in tab.empty.text() and tab.figure.isHidden()
+    odd = kkvim_adapter.execute(to_request(SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "15")
+                                          .with_text("n_y", "8").with_text("half_steps", "3")))
+    tab = HistoryTab(Session(settings=None), odd)
+    qtbot.addWidget(tab)
+    assert not tab.centre_points and "не интерполируется" in tab.centre_empty.text()

@@ -1133,10 +1133,32 @@ class HistoryTab(QWidget):
         t = session.tokens
         s = outcome.history_values("s")
         self.curves = {}
+        points = 0
         for key, colour, symbol in (("eps_inf", t["accent"], "o"), ("eps_E", t["status.warning"], "t")):
             xs, ys = positive_series(s, outcome.history_values(key))
+            points += len(xs)
             self.curves[key] = plot.plot(xs, ys, pen=pg.mkPen(colour, width=2), symbol=symbol, symbolSize=6,
                                          symbolBrush=colour, name=fig_text(lang, f"legend.{key}"))
+        # KK-VIM-GUI-USER-WORKFLOW-01: a clear empty state instead of an empty axis
+        self.empty = label("Нет данных для графика изменения поля: " + (
+            "выполнен один полушаг — изменение между полушагами не определено." if outcome.s <= 1 else
+            "решатель этого маршрута не записывает изменение поля между полушагами."), "secondary", wrap=True)
+        self.empty.setVisible(points == 0)
+        self.figure.setVisible(points > 0)
+        # the actual centre deflection of every completed half-step, as recorded by the solver (vim_cycles.centre_series)
+        from kkvim_gui.backend.vim_cycles import centre_series
+
+        centre = centre_series(outcome)
+        self.centre_points = centre
+        self.centre_figure = Figure(session, outcome, "hist.centre.title")
+        self.centre_figure.set_axes("axis.halfstep", "axis.centre")
+        self.centre_figure.plot.plot([p[0] for p in centre], [p[1] * MM for p in centre], pen=pg.mkPen(t["accent"], width=2),
+                                     symbol="o", symbolSize=6, symbolBrush=t["accent"])
+        self.centre_empty = label("Прогиб в центре по полушагам не показывается: " + (
+            "центр (a/2, b/2) не узел сетки — значение не интерполируется." if outcome.request.n_x % 2 or outcome.request.n_y % 2 else
+            "решатель этого расчёта не записал значение в центре на полушагах."), "secondary", wrap=True)
+        self.centre_empty.setVisible(not centre)
+        self.centre_figure.setVisible(bool(centre))
         params = dict(outcome.parameters)
         self.tolerances = []
         for key, style, at in (("tol_inf", Qt.PenStyle.DashLine, 0.04), ("tol_E", Qt.PenStyle.DotLine, 0.14)):
@@ -1159,13 +1181,22 @@ class HistoryTab(QWidget):
                                                 f"{len(outcome.columns)} величин", self.table)
         intro.body.addWidget(table_box)
         split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(self.figure)
+        graphs = QWidget()
+        graphs_lay = QHBoxLayout(graphs)
+        graphs_lay.setContentsMargins(0, 0, 0, 0)
+        for figure, empty in ((self.figure, self.empty), (self.centre_figure, self.centre_empty)):
+            column = QVBoxLayout()
+            column.addWidget(figure, 1)
+            column.addWidget(empty)
+            graphs_lay.addLayout(column, 1)
+        split.addWidget(graphs)
         split.addWidget(intro)
         split.setSizes([360, 220])
         split.setChildrenCollapsible(False)
         from kkvim_gui.analysis.plot_tools import FIGURE_MIN_HEIGHT
 
         self.figure.setMinimumHeight(FIGURE_MIN_HEIGHT)
+        self.centre_figure.setMinimumHeight(FIGURE_MIN_HEIGHT)
         box = QVBoxLayout()
         box.addWidget(split)
         lay = QVBoxLayout(self)

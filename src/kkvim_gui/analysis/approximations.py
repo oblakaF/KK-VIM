@@ -272,16 +272,16 @@ class ApproximationWindow(QMainWindow):
         d = self.data
         refs = []
         if d.supports == "SSSS":
-            refs.append(("navier", "Навье (рассчитан для этих входных данных)", "Navier (computed)", d.navier_at, "status.warning", "t"))
+            refs.append(("navier", "Навье", "Navier", d.navier_at, "status.warning", "t"))
         if d.d2:
-            refs.append(("d2", f"{d.fd_name} (рассчитан для этих входных данных)", f"{d.fd_name_en} (computed)", d.d2_at,
+            refs.append(("d2", "МКР", "FDM", d.d2_at,
                          "text.secondary", "s"))
         if d.fem_mesh:
             m = f"{d.fem_mesh[0]}×{d.fem_mesh[1]}"
-            refs.append(("fem", f"МКЭ Морли {m} (рассчитан для этих входных данных)", f"FEM Morley {m} (computed)", d.fem_at,
+            refs.append(("fem", f"МКЭ {m}", f"FEM {m}", d.fem_at,
                          "status.success", "o"))
         for kind in d.stored_kinds:
-            refs.append((f"stored_{kind}", f"{kind}: сохранённые данные (не рассчитывались)", f"{kind}: stored data (not computed)",
+            refs.append((f"stored_{kind}", f"{kind} (архив)", f"{kind} (archive)",
                          lambda q, kind=kind: d.stored_at(q, kind), "status.error", "d"))
         for idx, (key, ru, en, fn, colour, sym) in enumerate(refs, start=6):
             if by_q:

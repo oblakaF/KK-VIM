@@ -144,8 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="KK-VIM: run — расчёт принятым решателем R3 (D-043): пластина a × b, SSSS, q = const, N = 1; "
                     "run-ssss — SSSS при явно выбранном N = 1…6 с указанием научного статуса; "
                     "run-cccc-n1 — CCCC, N = 1, только исследование (D-061); "
-                    "run-cccc-n23 — CCCC, N = 2–3, полушаги s = 1 и s = 2, только исследование (D-063, D-065); "
-                    "run-cccc-n46 — CCCC, N = 4–6, полушаг s = 1 и s = 2 при n_x, n_y ≤ 32 после RN-5 и RT-7, только исследование (D-067, D-068).",
+                    "run-cccc-n23 — CCCC, N = 2–3, полушаги s = 1…32 (s ≥ 3 по сертификату D-075), только исследование (D-063, D-065, D-075); "
+                    "run-cccc-n46 — CCCC, N = 4–6, полушаги s = 1…32 (s = 2 после RN-5 и RT-7, s ≥ 3 по сертификату D-075, n_x, n_y ≤ 32), только исследование (D-067, D-068, D-075).",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(

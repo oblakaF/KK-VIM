@@ -614,7 +614,7 @@ class SetupView(QWidget):
         summary.body.addStretch(1)
 
         results = Card(RESULTS_TITLE, right=label("только показ", "tag"))
-        results.body.addWidget(label(RESULTS_NOTE, "secondary", wrap=True))
+        results.setToolTip(RESULTS_NOTE + " " + RESULTS_AFTER)  # the explanation stays available, not a paragraph
         self.display_all = QCheckBox(DISPLAY_ALL_TEXT)
         self.display_all.setToolTip("Отметить все кривые, которые выбранный маршрут может дать")
         self.display_all.clicked.connect(self._on_display_all)
@@ -632,7 +632,6 @@ class SetupView(QWidget):
             display_grid.addWidget(status, r, 1)
             self.display_boxes[key], self.display_status[key] = box, status
         results.body.addLayout(display_grid)
-        results.body.addWidget(label(RESULTS_AFTER, "secondary", wrap=True))
 
         self.scheme = Card("Схема модели", right=label("схема условная", "tag"))
         # The scheme shows the current input (this model), never the run snapshot.
@@ -794,7 +793,18 @@ class SetupView(QWidget):
         lay.addWidget(self.model_combo)
         self.model_text = label("", "secondary", wrap=True)
         lay.addWidget(self.model_text, 1)
+        self.model_details = self._toggle("Подробности модели")
+        self.model_details.setToolTip("Политика, допущения и статус модели (полный текст; научный статус показан слева)")
+        self.model_details.toggled.connect(self._show_model_details)
+        lay.addWidget(self.model_details)
         return bar
+
+    def _show_model_details(self, on):
+        panel = self.current_panel()
+        note = getattr(panel, "banner_note", None)
+        self.model_details.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        if note is not None:
+            note.setVisible(on)
 
     def _panel(self, key):
         """The embedded panel of a model other than Kirchhoff–Love (created once)."""
@@ -827,6 +837,10 @@ class SetupView(QWidget):
         self.pages.setCurrentWidget(self.scroll if kirchhoff else self._panel(st.model))
         self.run_button.setVisible(kirchhoff)
         self.check_text.setVisible(kirchhoff)
+        panel = None if kirchhoff else self._panel(st.model)
+        self.model_details.setVisible(getattr(panel, "banner_note", None) is not None)
+        if panel is not None and getattr(panel, "banner_note", None) is not None:
+            panel.banner_note.setVisible(self.model_details.isChecked())
         self.goto_error.setVisible(kirchhoff and bool(self.shown_errors))
 
     def _approximations_card(self, st):
