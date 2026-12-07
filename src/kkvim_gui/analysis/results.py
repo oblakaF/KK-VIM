@@ -474,6 +474,12 @@ def centre_value(outcome):
             "w_bar": None if outcome.w_bar is None else float(outcome.w_bar[c["i"], c["j"]])}
 
 
+def solver_input_text(r):
+    """The SI input the solver received for this calculation (its immutable request): a, b in m, h in mm, E in GPa, q in Pa."""
+    return (f"a = {fmt(r.a, 6)} m · b = {fmt(r.b, 6)} m · h = {fmt(r.t * 1e3, 6)} mm · E = {fmt(r.E / 1e9, 6)} GPa · "
+            f"ν = {fmt(r.nu, 6)} · q = {fmt(r.q, 6)} Pa")
+
+
 def input_rows(outcome, model_rows):
     r = outcome.request
     rows = list(model_rows)
@@ -524,9 +530,12 @@ class OverviewTab(QWidget):
         self.outcome = outcome
         rows = dict(model_rows)
         r = outcome.request
-        plate = Card("Пластина и нагрузка")
+        plate = Card("Пластина и нагрузка этого расчёта", right=label("снимок при запуске", "tag"))
+        # KK-VIM-GUI-USER-WORKFLOW-01, 6: the immutable input of THIS calculation — the values the solver received (its request),
+        # beside the entered text of the snapshot; never the current form, another run or a stored reference
         plate.body.addLayout(key_value([(k, rows[k]) for k in ("Геометрия", "Материал", "Нагрузка", "Закрепление")
-                                        if k in rows] + [("Метод и сетка", f"КК-ВИМ, N = {r.N} · сетка {r.n_x} × {r.n_y}")]))
+                                        if k in rows] + [("Метод и сетка", f"КК-ВИМ, N = {r.N} · сетка {r.n_x} × {r.n_y}"),
+                                                         ("Передано решателю", solver_input_text(r))]))
         plate.body.addStretch(1)
         deflection = Card("Прогиб", right=label(outcome.mark or "", "tag"))
         self.deflection_rows = self._deflection_rows(outcome)

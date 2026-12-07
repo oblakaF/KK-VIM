@@ -129,9 +129,11 @@ def _describe(state, N):
         exact = state.cmp_r4_mode == R4_RESEARCH_FIXED
         status = ("PROVISIONAL / NOT_QUALIFIED (D-047): продолжение после s = 1 не квалифицировано" if state.cmp_r4_mode == R4_NORMATIVE
                   else "исследование R4 (D-048, D-056.8): PROVISIONAL / NOT_QUALIFIED")
+        if state.cmp_r4_mode == R4_NORMATIVE:  # the normative mode executes one half-step: never shown as a budget of 100
+            return (f"R4, {R4_MODE_SHORT[state.cmp_r4_mode]}, {state.transform}", "ровно s = 1 (нормативный режим D-047)", 1,
+                    "exact", status, False)
         return (f"R4, {R4_MODE_SHORT[state.cmp_r4_mode]}, {state.transform}", f"{'ровно' if exact else 'не более'} "
-                f"s = {state.cmp_r4_half_steps}", state.cmp_r4_half_steps, "exact" if exact else "limit", status,
-                state.cmp_r4_mode != R4_NORMATIVE)
+                f"s = {state.cmp_r4_half_steps}", state.cmp_r4_half_steps, "exact" if exact else "limit", status, True)
     if route == ROUTE_SSSS_N46:
         return ("исследование SSSS N = 4–6 (kkvim.research_ssss)" + ("" if state.cmp_ssss_research else " — НЕ выбрано"),
                 f"ровно s = {state.cmp_r46_half_steps} (область D-056.7: s ≤ {R46_HALF_STEPS_MAX})", state.cmp_r46_half_steps,

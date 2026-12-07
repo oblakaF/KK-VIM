@@ -150,11 +150,17 @@ INPUT_KEYS = (("a", "a, m"), ("t", "h, m"), ("E", "E, Pa"), ("nu", "ν"), ("q", 
 
 
 def _input_mismatches(request, inputs, b_values):
-    """Names of the inputs that differ from the reference inputs (exact comparison of the SI values)."""
-    wrong = [f"{name} = {getattr(request, key)!r} (эталон {inputs[key]!r})" for key, name in INPUT_KEYS
-             if getattr(request, key) != inputs[key]]
+    """Names of the inputs that differ from the reference inputs (exact comparison of the SI values).
+
+    KK-VIM-GUI-USER-WORKFLOW-01, 6: the text names both sides explicitly — «этот расчёт» and «архивный эталон» — so that the inputs of
+    the stored references (a = 1 m, h = 10 mm) are never read as the inputs of the calculation; h is also given in mm."""
+    def show(key, value):
+        return f"{value!r} m ({value * 1e3:g} mm)" if key == "t" else repr(value)
+
+    wrong = [f"{name}: этот расчёт {show(key, getattr(request, key))}, архивный эталон {show(key, inputs[key])}"
+             for key, name in INPUT_KEYS if getattr(request, key) != inputs[key]]
     if request.b not in b_values:
-        wrong.append(f"b, m = {request.b!r} (эталоны: {', '.join(repr(b) for b in b_values)})")
+        wrong.append(f"b, m: этот расчёт {request.b!r}, архивные эталоны {', '.join(repr(b) for b in b_values)}")
     return wrong
 
 
