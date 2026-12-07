@@ -62,7 +62,7 @@
   "axis.side.w": "w × {f}, m (positive downward)",
   "legend.side.undeformed": "w = 0",
   "legend.side.profile": "deflection (× {f})",
-  "legend.side.thickness": "thickness h (sketch)",
+  "legend.side.thickness": "thickness h (schematic)",
   "legend.side.max": "max |w|",
   "q.w.unit": "w (mm)",
   "q.w.field": "Deflection w(x, y)",

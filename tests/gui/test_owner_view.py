@@ -107,6 +107,10 @@ def test_side_view_draws_the_stored_row_or_column_at_every_factor(main, qtbot):
     tab.set_view("side")
     assert tab.stack.currentWidget() is side and tab.side_bar.isVisible() and not tab.node_info.isVisible()
     assert side.plot.getViewBox().yInverted()  # w > 0 is drawn downward (MATH_SPEC.md 8.1)
+    # KK-VIM-GUI-USER-WORKFLOW-01, 7: the automatic display factor is the default; ×1 (true scale) is one choice away
+    assert tab.side_factor.currentIndex() == 0 and side.factor == side.auto
+    tab.side_factor.setCurrentIndex(tab.side_factor.findData(1.0))
+    assert side.factor == 1.0
     for j in (4, 2, 7):
         tab.side_at_y.set_index(j)
         xs, ys = side.profile.getData()
@@ -116,8 +120,9 @@ def test_side_view_draws_the_stored_row_or_column_at_every_factor(main, qtbot):
         assert side.max_point.data["x"].tolist() == [float(o.x[k])] and side.max_point.data["y"].tolist() == [float(o.w[k, j])]
         assert f"(j = {j})" in tab.side_info.text() and f"i = {k}" in tab.side_info.text()
     assert side.plot.getViewBox().state["aspectLocked"] == 1.0  # ×1: equal scale of both axes
-    for index, factor in enumerate(side.FACTORS):
-        tab.side_factor.setCurrentIndex(index)
+    for factor in side.FACTORS:
+        # item 0 is «Авто»; the explicit factors follow it
+        tab.side_factor.setCurrentIndex([k for k in range(1, tab.side_factor.count()) if tab.side_factor.itemData(k) == factor][0])
         xs, ys = side.profile.getData()
         assert side.factor == factor and np.array_equal(ys, factor * o.w[:, 7])  # the same numbers, only drawn larger
         assert f"× {factor:g}" in side.legend.items[1][1].text and f"w × {factor:g}, m" in side.plot.getAxis("left").labelText
