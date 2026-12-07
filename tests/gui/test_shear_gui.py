@@ -178,9 +178,9 @@ def test_refused_and_invalid_input(qtbot, tmp_path):
 def test_comparison_of_three_theories(qtbot, tmp_path):
     gui = GuiApplication(Session(settings=None), protocol_dir=str(tmp_path / "protocols"))
     qtbot.addWidget(gui.main_window)
-    gui.main_window.start_view.shear_button.click()
-    w = gui.shear_window
-    qtbot.addWidget(w)
+    gui.main_window.new_project()
+    gui.main_window.setup_model.set_choice(model="fsdt")  # «Модель расчёта» (KK-VIM-GUI-USER-WORKFLOW-01)
+    w = gui.model_panels["shear"]
     w.workspace = tmp_path / "runs"
     w.set_inputs(dict(CASE, bc="SSH", t=0.05, n_x=16, n_y=16))
     assert w.start_comparison() is not None
@@ -192,21 +192,22 @@ def test_comparison_of_three_theories(qtbot, tmp_path):
     assert [r[0].split(" ")[0] for r in rows] == ["Кирхгоф–Лав", "R8", "R9"]
     assert rows[1][4] > 1.0 and rows[2][4] > 1.0  # shear makes the plate softer than Kirchhoff (a/t = 20)
     assert abs(rows[1][3] / rows[2][3] - 1) < 2e-2
-    gui.shear_window.close()
     gui.main_window.close()
 
 
 def test_start_page_and_linear_navigation_unchanged(qtbot):
     gui = GuiApplication(Session(settings=None))
     qtbot.addWidget(gui.main_window)
-    gui.main_window.start_view.shear_button.click()
-    qtbot.addWidget(gui.shear_window)
-    assert isinstance(gui.shear_window, ShearRunWindow) and gui.shear_window.isVisible()
+    gui.main_window.show()
+    gui.main_window.new_project()
+    gui.main_window.setup_model.set_choice(model="fsdt")
+    panel = gui.model_panels["shear"]
+    assert isinstance(panel, ShearRunWindow) and panel.isVisible() and not panel.isWindow()
     assert gui.main_window.nav.buttons.keys() == {"start", "setup", "run"}
-    assert [gui.shear_window.theory.itemData(i) for i in range(3)] == ["kirchhoff", "fsdt", "tsdt"]
-    gui.shear_window.theory.setCurrentIndex(2)
-    assert not gui.shear_window.policy["kappa2"].isEnabled()
-    gui.shear_window.close()
+    assert [panel.theory.itemData(i) for i in range(3)] == ["kirchhoff", "fsdt", "tsdt"]
+    gui.main_window.setup_model.set_choice(model="tsdt")  # Reddy: the panel follows the model choice
+    assert panel.theory.currentData() == "tsdt" and not panel.policy["kappa2"].isEnabled()
+    gui.main_window.close()
 
 
 def test_command_of_the_job():

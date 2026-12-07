@@ -105,6 +105,23 @@ FIELDS = {
     )
 }
 THEORY = "Кирхгоф–Ляв"
+# The calculation model chosen in «Настройка расчёта» (KK-VIM-GUI-USER-WORKFLOW-01). "kirchhoff" is the linear Kirchhoff–Love setup of
+# this form (SSSS/CCCC, N = 1–6, series, comparisons); the others are the existing input-and-run panels of their own decisions, shown on
+# the same page (R8/R9 D-072, R11 D-071, R10 D-073, R12 D-074). No common formulation: each model keeps its own input, solver,
+# domain and status; ``model_inputs`` holds the typed input of a panel as canonical JSON text (written into the project only).
+MODEL_KIRCHHOFF = "kirchhoff"
+MODELS = (
+    ("kirchhoff", "Кирхгоф–Лав (линейная)", "Пластина Кирхгофа–Лява, SSSS и CCCC, N = 1–6, серии нагрузок, сравнения"),
+    ("fsdt", "Уфлянд–Миндлин (R8)", "Сдвиговая теория первого порядка (FSDT), SSH и CC; RESEARCH_ONLY / NOT_QUALIFIED (D-072)"),
+    ("tsdt", "Редди (R9)", "Сдвиговая теория третьего порядка (TSDT), SSH и CC; RESEARCH_ONLY / NOT_QUALIFIED (D-072)"),
+    ("r11", "Физическая нелинейность (R11)", "CCCC, N = 1, модель ILY-INC-EXP, монотонное нагружение; RESEARCH / NOT_QUALIFIED (D-071)"),
+    ("r10", "Геометрическая нелинейность (R10)", "Фон Карман, смешанная форма (w, F), N = 1; RESEARCH / NOT_QUALIFIED (D-073)"),
+    ("r12", "Физическая и геометрическая нелинейность (R12)",
+     "ILY-INC-EXP-VK в перемещениях (u, v, w), N = 1; RESEARCH / NOT_QUALIFIED (D-074)"),
+)
+MODEL_KEYS = tuple(key for key, _, _ in MODELS)
+MODEL_TITLES = {key: title for key, title, _ in MODELS}
+MODEL_TEXTS = {key: text for key, _, text in MODELS}
 LOAD_MODES = ("single", "series")
 N_VALUES = (1, 2, 3, 4, 5, 6)  # every N has a route (request.route_of); each route has its own domain and status
 R4_MODE_TEXT = {
@@ -293,6 +310,9 @@ class SetupState:
     cert_bits: int = CERTIFICATE_DEFAULTS.bits
     cert_time_limit_s: float = CERTIFICATE_DEFAULTS.time_limit_s
     cert_memory_limit_mb: float = CERTIFICATE_DEFAULTS.memory_limit_mb
+    # the calculation model (MODEL_KEYS) and the typed input of its own panel (canonical JSON text; "" = the panel's defaults)
+    model: str = MODEL_KIRCHHOFF
+    model_inputs: str = ""
 
     def with_text(self, key, text):
         return replace(self, texts={**self.texts, key: text})
@@ -303,6 +323,10 @@ class SetupState:
         return replace(self, units={**self.units, key: unit})
 
     def with_choice(self, **choices):
+        if "model" in choices and choices["model"] not in MODEL_KEYS:
+            raise ValueError(f"unknown model {choices['model']!r}")
+        if "model_inputs" in choices and not isinstance(choices["model_inputs"], str):
+            raise ValueError("model_inputs must be JSON text")
         if "supports" in choices and choices["supports"] not in SUPPORTS:
             raise ValueError(f"unknown supports {choices['supports']!r}")
         if "N" in choices and choices["N"] not in N_AVAILABLE:

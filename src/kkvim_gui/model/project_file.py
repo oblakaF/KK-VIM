@@ -19,6 +19,11 @@ KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01 (D-075, D-077): the CCCC half-steps offe
 engineering parameters of the certificate of s >= 3 (D-075.2). It is written only when they differ from the production defaults
 and read as those defaults when absent, so every earlier file stays valid and is written back unchanged.
 
+KK-VIM-GUI-USER-WORKFLOW-01: the optional "setup.model" {"key", "inputs"} holds the calculation model chosen in «Настройка расчёта»
+(R8 / R9 / R11 / R10 / R12; ``setup_state.MODELS``) and the typed input of its own panel (a JSON object, as the panel's ``inputs()``
+returns it). It is written only for a model other than Kirchhoff–Love and read as Kirchhoff–Love when absent, so every earlier
+file stays valid and is written back unchanged.
+
 - The entered texts and units are kept unchanged (GUI_DESIGN.md, 11.1-11.2): opening a project gives exactly the
   SetupState that was saved, hence the same RunRequest (``to_request``) and series requests (``to_series_requests``).
 - No results: a project never holds fields, histories or reference values (those are the run packages of
@@ -44,8 +49,8 @@ from pathlib import Path
 from kkvim_gui import program_version
 from kkvim_gui.backend.kkvim_adapter import N_AVAILABLE
 from kkvim_gui.backend.request import R4_MODES, R4_NORMATIVE, SUPPORTS, TRANSFORMS
-from kkvim_gui.model.setup_state import (DISPLAY_KEYS, FIELDS, LOAD_MODES, THEORY, SetupState, cccc_half_steps_of,
-                                         to_config)
+from kkvim_gui.model.setup_state import (DISPLAY_KEYS, FIELDS, LOAD_MODES, MODEL_KEYS, MODEL_KIRCHHOFF, THEORY, SetupState,
+                                         cccc_half_steps_of, to_config)
 
 FORMAT = "kkvim-project"
 SCHEMA_VERSION = 2
@@ -59,7 +64,8 @@ SETUP_KEYS = ("texts", "units", "supports", "theory", "N", "r4_mode", "transform
               "cccc_half_steps", "load_mode", "with_d2", "with_fd_ssss", "display")
 # KK-VIM-LIVE-LINEAR-COMPARISON-01: written only when chosen, read as False when absent, so every earlier file stays valid;
 # "certificate" (D-075.2): written only when it differs from the production defaults, read as those defaults when absent
-OPTIONAL_SETUP_KEYS = ("with_fd_ssss", "certificate")
+OPTIONAL_SETUP_KEYS = ("with_fd_ssss", "certificate", "model")
+MODEL_ENTRY_KEYS = ("key", "inputs")
 CERTIFICATE_KEYS = ("bits", "time_limit_s", "memory_limit_mb")
 COMPARISON_KEYS = ("compare", "approximations", "cmp_r4_mode", "cmp_r4_half_steps", "cmp_ssss_research", "cmp_r46_half_steps",
                    "cmp_cccc_s1", "cmp_cccc_s26", "cmp_fem", "cmp_fem_mesh")
@@ -90,6 +96,8 @@ def setup_document(state):
         "display": [key for key in DISPLAY_KEYS if key in state.display],
         **({"with_fd_ssss": True} if state.with_fd_ssss else {}),
         **({"certificate": state.certificate_choice()} if not state.certificate_default else {}),
+        **({"model": {"key": state.model, "inputs": json.loads(state.model_inputs) if state.model_inputs else {}}}
+           if state.model != MODEL_KIRCHHOFF else {}),
         **({"comparison": comparison_document(state)} if comparison_used(state) else {}),
     }
 
@@ -240,11 +248,31 @@ def _certificate(value):
     return out
 
 
+def model_inputs_text(inputs):
+    """The canonical JSON text of a panel input (``SetupState.model_inputs``): sorted keys, finite numbers only."""
+    if not inputs:
+        return ""
+    try:
+        return json.dumps(inputs, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ProjectError(f"Параметры модели не записываются в проект: {exc}") from None
+
+
+def _model(value):
+    """The model choice of "setup.model": a known model other than Kirchhoff–Love and a JSON object of its panel input."""
+    m = _object(value, "setup.model", MODEL_ENTRY_KEYS)
+    key = _one_of(m["key"], "setup.model.key", tuple(k for k in MODEL_KEYS if k != MODEL_KIRCHHOFF))
+    if not isinstance(m["inputs"], dict):
+        raise ProjectError("«setup.model.inputs»: ожидается объект JSON.")
+    return {"model": key, "model_inputs": model_inputs_text(m["inputs"])}
+
+
 def _state(setup, version=1):
     """SetupState of the "setup" entry, with every value and every rule of the form checked."""
     present = setup if isinstance(setup, dict) else {}
     _object(setup, "setup", tuple(k for k in SETUP_KEYS if k not in OPTIONAL_SETUP_KEYS or k in present)
-            + (("comparison",) if version >= 2 else ()) + (("certificate",) if "certificate" in present else ()))
+            + (("comparison",) if version >= 2 else ()) + (("certificate",) if "certificate" in present else ())
+            + (("model",) if "model" in present else ()))
     texts = _object(setup["texts"], "setup.texts", tuple(FIELDS))
     for key in FIELDS:
         _string(texts[key], f"setup.texts.{key}")
@@ -268,6 +296,7 @@ def _state(setup, version=1):
         display=_display(setup["display"]),
         **(_comparison(setup["comparison"]) if version >= 2 else {}),
         **(_certificate(setup["certificate"]) if "certificate" in present else {}),
+        **(_model(setup["model"]) if "model" in present else {}),
     )
     # The rules of the form: a research choice belongs to its own route only and is reset with N and the supports
     # (D-048.5, D-056.7), so a file with a research choice for another route was not saved by the program.

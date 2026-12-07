@@ -30,19 +30,20 @@ AZIMUTH = math.radians(-35.0)  # rotation of the plate about the vertical axis
 ELEVATION = math.radians(35.0)  # view from above the plate
 AUTO_HEIGHT = 0.1  # auto factor: the largest drawn sag is 0.1 · max(a, b)
 MAX_LINES = 41  # at most this many node lines per direction are drawn (every node line on coarse grids)
-PRESETS = (1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6)
+PRESETS = (0.01, 0.1, 1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6)  # below 1: a reduced drawing of a large deflection (display only)
 COLORMAPS = ("viridis", "cividis")  # GUI-D11: no rainbow scale
 
 
 def auto_factor(x, y, w) -> float:
-    """1-2-5 factor not larger than the one that draws max|w| as AUTO_HEIGHT · max(a, b); 1 for a zero field."""
+    """1-2-5 factor not larger than the one that draws max|w| as AUTO_HEIGHT · max(a, b); 1 for a zero field.
+
+    KK-VIM-GUI-USER-WORKFLOW-01: a deflection larger than AUTO_HEIGHT · max(a, b) is drawn REDUCED (a factor below 1), so that a very
+    large deflection stays readable; only the drawing changes, never a value, a colour or an exported number."""
     w_max = float(np.max(np.abs(w)))
     span = max(float(x[-1] - x[0]), float(y[-1] - y[0]))
     if not w_max > 0 or not math.isfinite(w_max):
         return 1.0
     raw = AUTO_HEIGHT * span / w_max
-    if raw <= 1.0:
-        return 1.0
     decade = 10.0 ** math.floor(math.log10(raw))
     for step in (5.0, 2.0, 1.0):
         if step * decade <= raw:
@@ -107,7 +108,8 @@ def surface_cells(x, y, w, factor):
 def exaggeration_text(factor) -> str:
     if factor == 1.0:
         return "Масштаб прогиба ×1 — истинный масштаб изображения; цвет показывает истинный w"
-    return (f"Прогиб увеличен ×{fmt(factor, 3)} только на изображении; цвет и шкала показывают истинный w; значения w "
+    verb = "уменьшен" if factor < 1.0 else "увеличен"
+    return (f"Прогиб {verb} ×{fmt(factor, 3)} только на изображении; цвет и шкала показывают истинный w; значения w "
             "в таблицах, отчёте и файлах не изменены")
 
 

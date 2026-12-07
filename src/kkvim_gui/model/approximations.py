@@ -77,6 +77,26 @@ class PlanItem:
         return not self.problems
 
 
+def as_comparison(state):
+    """A single run or a load series with the live FEM (KK-VIM-GUI-USER-WORKFLOW-01, 3): the same calculation as a comparison of the
+    one chosen VIM-N with FEM. The budgets of the comparison are exactly the single-run choices of the form (the R4 mode and
+    half-steps, the research switch and half-steps of N = 4–6, the CCCC half-steps); nothing is changed silently — a value outside
+    a route's domain is refused by the plan with the solver's reason, as for a single run."""
+    from kkvim_gui.model.setup_state import validate_field
+
+    half, error = validate_field("half_steps", state.texts.get("half_steps", ""))
+    half = int(half) if error is None else state.cmp_r4_half_steps
+    choices = dict(compare=True, approximations=frozenset({state.N}), cmp_r4_mode=state.r4_mode, cmp_ssss_research=state.ssss_research)
+    route = route_of(state.supports, state.N)
+    if route == ROUTE_R4:
+        choices["cmp_r4_half_steps"] = half
+    elif route == ROUTE_SSSS_N46:
+        choices["cmp_r46_half_steps"] = half
+    elif state.supports == "CCCC":
+        choices["cmp_cccc_s1" if state.N == 1 else "cmp_cccc_s26"] = state.cccc_half_steps
+    return replace(state, **choices)
+
+
 def snapshot_of(state, N, q_text=None):
     """The SetupState of approximation N as a single run of the comparison: the form with N and the comparison choices of
     its route; only q differs between the loads. Never reached through ``with_choice`` (no reset of the choices)."""

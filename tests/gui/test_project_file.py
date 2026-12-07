@@ -61,8 +61,9 @@ def save_and_open(tmp_path, state, name="p"):
 def test_schema_covers_every_setup_field():
     # version 1 keys plus the comparison choices of version 2 ("setup.comparison"): every field of the form is saved
     # and the certificate parameters of D-075.2 ("setup.certificate": bits, time_limit_s, memory_limit_mb)
-    assert project_file.SETUP_KEYS + project_file.COMPARISON_KEYS + ("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb") == tuple(
-        f.name for f in fields(SetupState))
+    assert project_file.SETUP_KEYS + project_file.COMPARISON_KEYS + ("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb",
+                                                                      "model", "model_inputs") == tuple(f.name for f in fields(SetupState))
+    assert "model" in project_file.OPTIONAL_SETUP_KEYS and project_file.MODEL_ENTRY_KEYS == ("key", "inputs")
     assert "certificate" in project_file.OPTIONAL_SETUP_KEYS and project_file.CERTIFICATE_KEYS == ("bits", "time_limit_s", "memory_limit_mb")
 
 

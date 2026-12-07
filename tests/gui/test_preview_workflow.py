@@ -116,8 +116,9 @@ def test_auto_factor_is_a_1_2_5_value_not_above_the_target_height():
     f = surface.auto_factor(x, y, w)
     raw = surface.AUTO_HEIGHT * 2.0 / 3.1e-4
     assert f <= raw < 2.5 * f and f / 10 ** math.floor(math.log10(f)) in (1.0, 2.0, 5.0)
-    w[2, 1] = 10.0  # already visible: never shrunk below the true scale
-    assert surface.auto_factor(x, y, w) == 1.0
+    w[2, 1] = 10.0  # a very large deflection: drawn reduced (KK-VIM-GUI-USER-WORKFLOW-01), a 1-2-5 factor below 1
+    f = surface.auto_factor(x, y, w)
+    assert f < 1.0 and f <= surface.AUTO_HEIGHT * 2.0 / 10.0 < 2.5 * f and f / 10 ** math.floor(math.log10(f)) in (1.0, 2.0, 5.0)
 
 
 def test_surface_lines_are_the_projected_nodes_of_the_stored_field():
@@ -165,8 +166,7 @@ def test_preview_offers_only_kirchhoff_love_ssss_and_n1(preview):
     assert enabled == list(PREVIEW_N) == [1]
     for n in (2, 3, 4, 5, 6):
         assert "недоступно" in view.N.itemText(N_VALUES.index(n))
-    theories = view.theory.model()
-    assert theories.item(0).isEnabled() and not any(theories.item(i).isEnabled() for i in (1, 2))
+    assert view.model_combo.currentData() == "kirchhoff" and not view.model_combo.isEnabled()  # only Kirchhoff–Love
     assert "недоступно" in view.supports.buttons["CCCC"].text() and not view.supports.buttons["CCCC"].isEnabled()
     assert view.preview_note is not None
     assert any("N = 1" in t and "недоступные" in t for t in label_texts(view.preview_note))

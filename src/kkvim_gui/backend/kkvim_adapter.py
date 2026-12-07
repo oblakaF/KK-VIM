@@ -196,6 +196,9 @@ CAPABILITIES = {
     "cccc_s2_grid_max": cccc_n46.S2_GRID_MAX,  # informative: the solver's own guard decides (D-065.5, D-068)
     "cccc_certificate_defaults": CERTIFICATE_DEFAULTS,  # D-075.2: P, time and memory limits of the certificate of s >= 3
     "ssss_research_s_max": research_ssss.S_STUDY,
+    # the studied domain of SSSS N = 4-6 (D-056.7), from kkvim.research_ssss itself: the ten control b/a, family I grids, family II
+    "ssss_research_ratios": tuple(str(r) for r in coupled_run.CONTROL_R),
+    "ssss_research_family_i": research_ssss.FAMILY_I,
 }
 
 R3_STOP = {

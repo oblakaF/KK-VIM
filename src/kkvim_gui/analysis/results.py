@@ -653,11 +653,15 @@ class SideFigure(Figure):
     · w in metres, the axis inverted so that positive w (downward, MATH_SPEC.md 8.1) is drawn below w = 0. At factor 1
     the aspect ratio is locked to 1: the physical shape."""
 
-    FACTORS = (1.0, 10.0, 100.0, 1000.0)
+    FACTORS = (0.01, 0.1, 1.0, 10.0, 100.0, 1000.0, 1e4, 1e5)  # display only; 1 — the physical shape
 
     def __init__(self, session, outcome, i0, j0, parent=None):
+        from kkvim_gui.analysis.surface import auto_factor
+
         super().__init__(session, outcome, "side.title.x", {"y": float(outcome.y[j0])}, interactive=True, parent=parent)
-        self.direction, self.i, self.j, self.factor, self.show_h = "x", int(i0), int(j0), 1.0, False
+        # the automatic display factor (1-2-5, also below 1 for a large deflection); ×1 stays available as the true scale
+        self.auto = auto_factor(outcome.x, outcome.y, outcome.w)
+        self.direction, self.i, self.j, self.factor, self.show_h = "x", int(i0), int(j0), self.auto, False
         t = session.tokens
         self.plot.invertY(True)  # w positive downward
         self.legend = self.plot.addLegend(offset=(10, -10))
@@ -797,8 +801,9 @@ class FieldsTab(QWidget):
         self.side_at_y = NodeSelector("y", outcome.y, j0)
         self.side_at_x = NodeSelector("x", outcome.x, i0)
         self.side_factor = QComboBox()
+        self.side_factor.addItem(f"Авто: ×{fmt(self.side.auto, 3)}", self.side.auto)
         for value in SideFigure.FACTORS:
-            self.side_factor.addItem("×1 — физический масштаб" if value == 1.0 else f"×{value:g} — только изображение", value)
+            self.side_factor.addItem("×1 — истинный масштаб" if value == 1.0 else f"×{value:g} — только изображение", value)
         self.side_factor.setToolTip("×1: обе оси в метрах в одном масштабе (истинная форма). Больший множитель увеличивает "
                                     "только изображение прогиба; числа — значения решателя")
         self.side_thickness = QCheckBox("Толщина h (схема)")
@@ -902,7 +907,7 @@ class FieldsTab(QWidget):
         line = (f"вдоль x при y = {fmt(float(o.y[side.j]), 10)} m (j = {side.j})" if name == "x" else
                 f"вдоль y при x = {fmt(float(o.x[side.i]), 10)} m (i = {side.i})")
         scale = ("×1: обе оси в метрах в одном масштабе — истинная форма" if side.factor == 1.0 else
-                 f"×{side.factor:g}: увеличен только рисунок прогиба; числа — значения решателя")
+                 f"×{side.factor:g}: {'уменьшен' if side.factor < 1 else 'увеличен'} только рисунок прогиба; числа — значения решателя")
         status = ("ДИАГНОСТИКА: поле последнего выполненного полушага, не результат. " if o.is_error or o.diagnostic_only
                   else f"{o.mark}. " if o.mark else "")
         self.side_info.setText(f"{status}Срединная поверхность {line}; {len(coords)} узлов; max |w| в сечении: "
@@ -920,6 +925,13 @@ class FieldsTab(QWidget):
         e = outcome.extremum()
         lay.addWidget(label("Максимальный |w| (по узлам)", "cardTitle"))
         lay.addWidget(label(f"w = {fmt(e['w'] * MM, 6)} mm"))
+        h = getattr(outcome.request, "t", None)
+        if h:  # dimensionless deflection: how large the deflection is relative to the thickness (no threshold is applied)
+            ratio = label(f"max|w| / h = {fmt(abs(e['w']) / h, 4)}", "secondary")
+            ratio.setToolTip("Отношение наибольшего прогиба к толщине. Линейная теория Кирхгофа–Лява предполагает малые прогибы "
+                             "(w мало по сравнению с h); при большом отношении результат линейной модели следует сопоставить с "
+                             "геометрически нелинейной моделью (R10). Порога программа не вводит и модель сама не меняет.")
+            lay.addWidget(ratio)
         lay.addWidget(label(f"w̄ = {fmt(e['w_bar'], 6)}"))
         lay.addWidget(label(f"x = {fmt(e['x'], 6)} m, y = {fmt(e['y'], 6)} m", "secondary"))
         lay.addWidget(label(f"узел i = {e['i']}, j = {e['j']}", "secondary"))

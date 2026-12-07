@@ -26,6 +26,7 @@ last saved or opened) are marked «●» in the header; before they are discarde
 сохранять» or «Отмена». ``confirm_close`` (set by ``app.main``) asks the same when the window is closed.
 """
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import Signal
@@ -142,6 +143,11 @@ class MainWindow(QMainWindow):
         self.start_view.vkRequested.connect(self.vkRequested)
         self.start_view.femRequested.connect(self.femRequested)
         self.setup_view.runRequested.connect(self._start_run)
+        self.setup_view.femWindowRequested.connect(self.femRequested)
+        # the panels of the other models (R8/R9, R11, R10, R12) are made by the application (``GuiApplication.model_panel``);
+        # without it (tests of the main window alone) the setup states that the panel is available in the application
+        self.panel_factory = None
+        self.setup_view.panel_provider = lambda key: self.panel_factory(key) if self.panel_factory is not None else None
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
         self.setup_model.changed.connect(self._show_project)
@@ -286,6 +292,13 @@ class MainWindow(QMainWindow):
     def _replace_setup(self, state, path, created):
         """Show another setup; the runs and their snapshots are not touched and nothing is computed."""
         self.setup_model.load(state)
+        if state.model != "kirchhoff" and state.model_inputs:  # the typed input of the model's own panel, as saved
+            panel = self.setup_view.current_panel()
+            if hasattr(panel, "set_inputs"):
+                values = json.loads(state.model_inputs)
+                panel.set_inputs(values)
+                if hasattr(panel, "theory"):  # R8/R9: the theory is the chosen model, never the one stored in the panel input
+                    panel.theory.setCurrentIndex(panel.theory.findData(state.model))
         self.project_path, self.project_created = path, created
         self.saved_state = self.setup_model.state
         self.setup_view.reset_checks()
@@ -354,7 +367,25 @@ class MainWindow(QMainWindow):
         self.last_dir = str(path.parent)
         return self._write_project(path, self.project_created if path == self.project_path else None)
 
+    def _panel_inputs(self):
+        """The typed input of the chosen model's panel as canonical JSON text ("" for Kirchhoff–Love); ValueError if invalid."""
+        panel = self.setup_view.current_panel()
+        if panel is None or not hasattr(panel, "inputs"):
+            return ""
+        values = panel.inputs()
+        if hasattr(panel, "theory"):
+            values = {**values, "theory": panel.theory.currentData()}
+        return project_file.model_inputs_text(values)
+
     def _write_project(self, path, created):
+        try:
+            inputs = self._panel_inputs()
+        except (ValueError, project_file.ProjectError) as exc:
+            self.show_project_error("Проект не сохранён", f"{path}\n\nПараметры модели содержат ошибку: {exc}\n\nПрежний файл проекта "
+                                    "не изменён.")
+            return False
+        if inputs != self.setup_model.state.model_inputs:
+            self.setup_model.set_choice(model_inputs=inputs)
         state = self.setup_model.state
         try:
             project = project_file.write(path, state, created=created)
@@ -384,6 +415,11 @@ class MainWindow(QMainWindow):
         if self.runs.active is not None:
             return None
         snapshot = self.setup_model.state
+        if snapshot.cmp_fem and not snapshot.compare and not (self.demo or self.preview):
+            from kkvim_gui.model import approximations as ap
+
+            # the live FEM for one load or a series: the same calculation as a comparison of the chosen VIM-N with FEM
+            return self._start_comparison(ap.as_comparison(snapshot))
         if snapshot.compare:
             return self._start_comparison(snapshot)
         if snapshot.series:
@@ -510,6 +546,9 @@ class MainWindow(QMainWindow):
         if self.confirm_close and not self.confirm_discard():
             event.ignore()
             return
+        for panel in self.setup_view.panels.values():  # a calculation of an embedded model panel is terminated with the window
+            if getattr(panel, "job", None) is not None and hasattr(panel, "cancel"):
+                panel.cancel()
         self.runs.shutdown()
         super().closeEvent(event)
 

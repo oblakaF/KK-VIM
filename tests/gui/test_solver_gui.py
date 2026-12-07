@@ -271,7 +271,7 @@ def test_cccc_and_n_4_6_are_routed_only_as_research(qtbot, gui):
     assert all(model.item(i).isEnabled() for i in range(len(N_VALUES)))
     sv.supports.set_current("CCCC")
     assert sv.cccc_half_steps.isVisibleTo(sv) and sv.cccc_half_steps.currentData() == 1   # s = 1 by default
-    assert not sv.half_steps.isVisibleTo(sv) and not sv.research.isVisibleTo(sv)
+    assert not sv.half_steps.isVisibleTo(sv) and not sv.r4_mode.isVisibleTo(sv)
     assert [sv.N.itemText(i) for i in range(len(N_VALUES))] == [str(n) for n in N_VALUES]  # N only
     assert "RESEARCH_ONLY" in sv.route_status.text()  # the status of the route is a separate line
     sv.supports.set_current("SSSS")
@@ -287,7 +287,12 @@ def test_r4_parameters_are_shown_only_for_n_2_3(qtbot, gui):
     sv.details_toggle.setChecked(True)   # «Технические подробности маршрута»
     assert sv.tol_E.isVisibleTo(sv) and not sv.half_steps.isVisibleTo(sv)
     sv.N.setCurrentIndex(2)
-    assert not sv.tol_E.isVisibleTo(sv) and sv.half_steps.isVisibleTo(sv) and sv.research.isVisibleTo(sv)
+    assert not sv.tol_E.isVisibleTo(sv) and sv.r4_mode.isVisibleTo(sv)
+    assert not sv.half_steps.isVisibleTo(sv)  # one half-step (normative D-047): no number of half-steps is asked for
+    assert "ровно s = 1" in sv.r4_effective.text()
+    sv.r4_mode.setCurrentIndex(1)
+    assert sv.half_steps.isVisibleTo(sv) and "Не более" in sv.r4_effective.text()
+    sv.r4_mode.setCurrentIndex(0)
     assert sv.r4_note.isVisibleTo(sv) and MARK in sv.r4_note.text.text()
     assert MARK in sv.route_status.text()  # the status of the route is visible without opening the details
     assert gui.main_window.setup_model.state.r4_mode == R4_NORMATIVE
@@ -304,32 +309,30 @@ def test_research_is_switched_on_only_explicitly_and_reset_by_n(qtbot, gui):
     for N in (2, 3):
         choose_N(sv, N)
         assert model.state.r4_mode == R4_NORMATIVE and to_request(model.state).research_mode is False
-        assert not sv.research.isChecked() and not sv.research_rule.isEnabled()
+        assert sv.r4_mode.currentData() == R4_NORMATIVE                 # one half-step is the default
         assert "Нормативный D-047" in sv.r4_mode_text.text()
-    sv.research_rule.setCurrentIndex(1)                    # the rule alone does not switch research on
-    assert model.state.r4_mode == R4_NORMATIVE
-    qtbot.mouseClick(sv.research, Qt.MouseButton.LeftButton, pos=QPoint(8, sv.research.height() // 2))
-    assert sv.research.isChecked() and sv.research_rule.isEnabled()
+    sv.r4_mode.setCurrentIndex(2)                                        # research only by this explicit choice
     assert model.state.r4_mode == R4_RESEARCH_FIXED and to_request(model.state).research_mode is True
     assert "Исследовательский" in sv.r4_mode_text.text()
-    sv.research_rule.setCurrentIndex(0)
+    sv.r4_mode.setCurrentIndex(1)
     assert model.state.r4_mode == R4_RESEARCH_STOP and "исследовательский D-048" in dict(model.summary())["Метод"]
     for N in (2, 1, 3):                                    # every change of N switches research off
-        sv.research.setChecked(True)
+        if model.state.scope != "r4":
+            choose_N(sv, 2)
+        sv.r4_mode.setCurrentIndex(1)
         assert model.state.research
         choose_N(sv, N)
         assert model.state.r4_mode == R4_NORMATIVE, N
-        assert not sv.research.isChecked() and not sv.research_rule.isEnabled()
-        assert sv.research_rule.currentData() == R4_RESEARCH_STOP
-    sv.research.setChecked(True)
-    sv.research.setChecked(False)
+        assert sv.r4_mode.currentData() == R4_NORMATIVE
+    sv.r4_mode.setCurrentIndex(1)
+    sv.r4_mode.setCurrentIndex(0)
     assert model.state.r4_mode == R4_NORMATIVE
 
 
 def test_normative_run_from_the_form_keeps_not_qualified(qtbot, gui):
     w = gui.main_window
     w.setup_model._set(small(N=2))
-    assert not w.setup_view.research.isChecked()
+    assert w.setup_view.r4_mode.currentData() == R4_NORMATIVE
     run = run_from_form(qtbot, gui, w.setup_model.state)
     o = run.outcome
     assert o.status == cr.NOT_QUALIFIED and o.s == 1 and o.mark == MARK         # D-047 after the first half-step

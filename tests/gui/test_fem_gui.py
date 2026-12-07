@@ -127,7 +127,7 @@ def finish(main, qtbot, timeout=300000):
 def test_fem_only_window_runs_exports_and_reopens(gui, qtbot, tmp_path):
     w = gui.open_fem()
     w.factory = InlineFEM
-    assert gui.main_window.start_view.fem_button.text().startswith("Независимый МКЭ")
+    assert gui.main_window.setup_view.fem_window_button.text().startswith("Только МКЭ")  # in «Методы расчёта и сравнение»
     w.supports.setCurrentIndex(w.supports.findData("CCCC"))
     w.fields["loads"].setText("1000; 2000")
     w.fields["meshes"].setText("8; 16")

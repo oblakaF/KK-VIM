@@ -120,9 +120,9 @@ def test_d2_is_a_clear_choice_and_ssss_gets_its_own_scheme(main):
     sv, m = main.setup_view, main.setup_model
     assert SetupState().with_d2 is True
     m.set_choice(supports="SSSS", N=1)
-    assert sv.d2.isVisibleTo(sv) and sv.ssss_independent.isVisibleTo(sv)
-    assert sv.d2.text().startswith("МКР — двумерный SSSS (полная дискретная задача Π_h)") and "D2" not in sv.d2.text()
-    assert "Навье" in sv.ssss_independent.text() and "не применяется" in sv.ssss_independent.text()
+    assert sv.d2.isVisibleTo(sv) and sv.analytic.isVisibleTo(sv)
+    assert sv.d2.text().startswith("МКР — полная дискретная задача Π_h") and "D2" not in sv.d2.text()
+    assert "Навье" in sv.analytic.text() and "автоматически" in sv.analytic.text()
     assert not m.state.d2 and not sv.d2.isChecked() and m.state.with_fd_ssss is False  # SSSS: off by default
     sv.d2.setChecked(True)
     assert m.state.with_fd_ssss and m.state.with_d2 and m.state.d2  # the SSSS choice; the CCCC choice is untouched
@@ -130,7 +130,7 @@ def test_d2_is_a_clear_choice_and_ssss_gets_its_own_scheme(main):
     sv.d2.setChecked(False)
     assert not m.state.with_fd_ssss and m.state.with_d2
     m.set_choice(supports="CCCC")
-    assert sv.d2.isVisibleTo(sv) and sv.d2.isChecked() and not sv.ssss_independent.isVisibleTo(sv)
+    assert sv.d2.isVisibleTo(sv) and sv.d2.isChecked() and "Навье" not in sv.analytic.text()
     assert sv.d2.text().startswith("МКР — двумерный (D2)") and sv.d2.property("helpTopic") == "verification.d2"
     assert m.state.d2 and "МКР — двумерный (D2)" in method_text(m.state)
     assert to_config(m.state)["method"]["independent_d2"] is True

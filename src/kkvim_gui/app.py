@@ -91,6 +91,8 @@ class GuiApplication:
         self.vk_workspace = {m: (None if protocol_dir is None else Path(protocol_dir) / m.lower()) for m in ("R10", "R12")}
         self.main_window.femRequested.connect(self.open_fem)  # the independent FEM (Morley) window
         self.fem_window = None
+        self.main_window.panel_factory = self.model_panel  # the model panels of «Настройка расчёта» (KK-VIM-GUI-USER-WORKFLOW-01)
+        self.model_panels = {}
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -195,6 +197,43 @@ class GuiApplication:
         self.shear_window.raise_()
         self.shear_window.activateWindow()
         return self.shear_window
+
+    def model_panel(self, key):
+        """The input-and-run panel of a model other than Kirchhoff–Love, embedded in «Настройка расчёта»: the existing window of
+        that model (its own input, process, progress, stop and analysis), used as a page; its results open as before."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QShortcut
+
+        panel = self.model_panels.get(key)
+        if panel is not None:
+            return panel
+        if key == "shear":
+            from kkvim_gui.main_window.shear_view import ShearRunWindow
+
+            panel = ShearRunWindow(self.session, self.shear_workspace)
+            panel.packageReady.connect(self.open_shear_package)
+            panel.kirchhoffReady.connect(self.open_saved)
+            panel.comparisonReady.connect(self.open_shear_comparison)
+            panel.theory.setEnabled(False)  # the theory is the model chosen in «Модель расчёта»
+            panel.theory.setToolTip("Теория выбирается в «Модель расчёта»")
+        elif key == "r11":
+            from kkvim_gui.main_window.nonlinear_view import NonlinearRunWindow
+
+            panel = NonlinearRunWindow(self.session, self.nonlinear_workspace)
+            panel.packageReady.connect(self.open_nonlinear_package)
+        elif key in ("r10", "r12"):
+            from kkvim_gui.main_window.vk_view import VKRunWindow
+
+            model = key.upper()
+            panel = VKRunWindow(self.session, model, self.vk_workspace[model])
+            panel.packageReady.connect(self.open_vk_package)
+        else:
+            return None
+        panel.setWindowFlags(Qt.WindowType.Widget)  # a page of the main window, not a separate window
+        for shortcut in panel.findChildren(QShortcut):  # F5 of the main window runs the chosen model (no ambiguous shortcut)
+            shortcut.setEnabled(False)
+        self.model_panels[key] = panel
+        return panel
 
     def open_shear_package(self, folder):
         """The analysis window of a saved R8/R9 package (values read from its files, nothing recomputed)."""
