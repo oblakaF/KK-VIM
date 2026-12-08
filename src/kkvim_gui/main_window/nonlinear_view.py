@@ -204,6 +204,8 @@ class NonlinearRunWindow(QMainWindow):
         for key, spin in (("n_x", self.n_x), ("n_y", self.n_y)):
             if key in values:
                 spin.setValue(int(values[key]))
+        for edit in self.policy.values():
+            edit.clear()
         for key, value in (values.get("policy") or {}).items():
             self.policy[key].setText(repr(value))
         self.elastic.setChecked(bool(values.get("elastic_restart")))

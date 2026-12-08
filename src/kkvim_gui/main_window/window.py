@@ -109,6 +109,7 @@ class MainWindow(QMainWindow):
         self.project_path = None
         self.project_created = None
         self.saved_state = self.setup_model.state
+        self.saved_panel = ("kirchhoff", None)  # (model, typed panel input) as last saved or opened (_panel_snapshot)
         self.confirm_close = False  # app.main: ask before closing with unsaved changes (not in tests and smoke runs)
         self.last_dir = None
 
@@ -151,6 +152,7 @@ class MainWindow(QMainWindow):
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
         self.setup_model.changed.connect(self._show_project)
+        self.setup_view.panelEdited.connect(self._show_project)
         self.run_view.stopRequested.connect(self._confirm_stop)
         self.run_view.analysisRequested.connect(self._open_analysis)
         self.run_view.exportRequested.connect(self._choose_export_folder)
@@ -230,8 +232,16 @@ class MainWindow(QMainWindow):
 
     @property
     def modified(self):
-        """True if the setup differs from the one last saved or opened (or, for a new one, from the initial form)."""
-        return self.setup_model.state != self.saved_state
+        """True if the setup — including the typed input of the chosen model's embedded panel — differs from the one last saved
+        or opened (or, for a new one, from the initial form)."""
+        return self.setup_model.state != self.saved_state or self._panel_snapshot() != self.saved_panel
+
+    def _panel_snapshot(self):
+        """(model, typed input of its embedded panel as in its widgets); the input is None for Kirchhoff–Love."""
+        from kkvim_gui.main_window.setup_view import panel_entries
+
+        model = self.setup_model.state.model
+        return model, (None if model == "kirchhoff" else panel_entries(self.setup_view.current_panel()))
 
     def _show_project(self):
         """Project name and «●» (unsaved changes) in the header and the window title; on the start page only if a
@@ -301,6 +311,7 @@ class MainWindow(QMainWindow):
                     panel.theory.setCurrentIndex(panel.theory.findData(state.model))
         self.project_path, self.project_created = path, created
         self.saved_state = self.setup_model.state
+        self.saved_panel = self._panel_snapshot()  # the restored input is the saved one: not a change
         self.setup_view.reset_checks()
         self.set_state("setup")
 
@@ -395,6 +406,7 @@ class MainWindow(QMainWindow):
             return False
         self.project_path, self.project_created = path, project.created
         self.saved_state = state
+        self.saved_panel = self._panel_snapshot()
         self._show_project()
         self.status_label.setText(f"●  Проект сохранён: {path.name} (параметры расчёта, без результатов)")
         return True

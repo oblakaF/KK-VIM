@@ -338,11 +338,64 @@ class SeriesDialog(QDialog):
         super().accept()
 
 
+# The persistent input of an embedded model panel: exactly the widgets its ``inputs()`` / ``set_inputs()`` read and write (the
+# theory of the shear panel is not here: it follows «Модель расчёта», which is part of the setup state itself).
+PANEL_TEXT_DICTS = ("fields", "policy")
+PANEL_TEXTS = ("loads",)
+PANEL_CHOICES = ("bc", "mode", "load_unit", "linearisation")
+PANEL_NUMBERS = ("n_x", "n_y", "N")
+PANEL_CHECKS = ("elastic", "relax")
+
+
+def panel_entries(panel):
+    """The typed input of an embedded panel as it stands in its widgets (text as typed, so an incomplete or invalid value is
+    also a change); None for a panel without input. Compared with the entries at the last save or open: unsaved changes."""
+    if panel is None or not hasattr(panel, "inputs"):
+        return None
+    out = []
+    for name in PANEL_TEXT_DICTS:
+        for key, edit in sorted((getattr(panel, name, None) or {}).items()):
+            out.append((f"{name}.{key}", edit.text()))
+    for name in PANEL_TEXTS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).text()))
+    for name in PANEL_CHOICES:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).currentData()))
+    for name in PANEL_NUMBERS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).value()))
+    for name in PANEL_CHECKS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).isChecked()))
+    return tuple(out)
+
+
+def _panel_signals(panel):
+    """The change signals of the widgets of ``panel_entries``."""
+    for name in PANEL_TEXT_DICTS:
+        for edit in (getattr(panel, name, None) or {}).values():
+            yield edit.textChanged
+    for name in PANEL_TEXTS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).textChanged
+    for name in PANEL_CHOICES:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).currentIndexChanged
+    for name in PANEL_NUMBERS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).valueChanged
+    for name in PANEL_CHECKS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).toggled
+
+
 class SetupView(QWidget):
     runRequested = Signal()
     saveRequested = Signal()  # «Сохранить проект» (Ctrl+S): the setup as a project .kkv, without results
     saveAsRequested = Signal()  # «Сохранить как…» (Ctrl+Shift+S)
     femWindowRequested = Signal()  # «Только МКЭ: сходимость по сетке…» (the FEM-only window, D-076)
+    panelEdited = Signal()  # an input of an embedded model panel changed (the project's unsaved-changes mark)
 
     def __init__(self, model=None, session=None, demo=False, n_selectable=None, parent=None):
         """n_selectable: values of N the user may choose (the functional preview passes PREVIEW_N = (1,));
@@ -814,6 +867,9 @@ class SetupView(QWidget):
             panel = self.panel_provider(group) if self.panel_provider is not None else None
             if panel is None:  # no application (tests of the form alone): a plain statement, no calculation
                 panel = label("Панель этой модели доступна в приложении КК-ВИМ.", "secondary", wrap=True)
+            else:
+                for signal in _panel_signals(panel):
+                    signal.connect(lambda *_: self.panelEdited.emit())
             self.panels[group] = panel
             self.pages.addWidget(panel)
         if group == "shear" and hasattr(panel, "theory"):
