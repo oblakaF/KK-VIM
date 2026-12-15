@@ -371,6 +371,29 @@ def panel_entries(panel):
     return tuple(out)
 
 
+def restore_entries(panel, entries):
+    """Put ``entries`` (of ``panel_entries``) back into the widgets of the panel: the choices first, then the numbers, texts and
+    switches (a choice handler only updates explanatory labels, never an input)."""
+    values = dict(entries)
+    for name in PANEL_CHOICES:
+        if name in values:
+            combo = getattr(panel, name)
+            combo.setCurrentIndex(combo.findData(values[name]))
+    for name in PANEL_NUMBERS:
+        if name in values:
+            getattr(panel, name).setValue(values[name])
+    for name in PANEL_TEXT_DICTS:
+        for key, edit in (getattr(panel, name, None) or {}).items():
+            if f"{name}.{key}" in values:
+                edit.setText(values[f"{name}.{key}"])
+    for name in PANEL_TEXTS:
+        if name in values:
+            getattr(panel, name).setText(values[name])
+    for name in PANEL_CHECKS:
+        if name in values:
+            getattr(panel, name).setChecked(values[name])
+
+
 def _panel_signals(panel):
     """The change signals of the widgets of ``panel_entries``."""
     for name in PANEL_TEXT_DICTS:
@@ -868,6 +891,7 @@ class SetupView(QWidget):
             if panel is None:  # no application (tests of the form alone): a plain statement, no calculation
                 panel = label("Панель этой модели доступна в приложении КК-ВИМ.", "secondary", wrap=True)
             else:
+                panel.default_entries = panel_entries(panel)  # the panel's own defaults (M-1: a new project starts from them)
                 for signal in _panel_signals(panel):
                     signal.connect(lambda *_: self.panelEdited.emit())
             self.panels[group] = panel
@@ -875,6 +899,14 @@ class SetupView(QWidget):
         if group == "shear" and hasattr(panel, "theory"):
             panel.theory.setCurrentIndex(panel.theory.findData(key))
         return panel
+
+    def reset_panels(self):
+        """Every embedded panel back to its own defaults (a new project, or before the input of an opened project is applied):
+        nothing typed for one project reaches another. A running calculation of a panel is not touched."""
+        for panel in self.panels.values():
+            defaults = getattr(panel, "default_entries", None)
+            if defaults is not None:
+                restore_entries(panel, defaults)
 
     def current_panel(self):
         """The panel of the chosen model, or None for Kirchhoff–Love."""

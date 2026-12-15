@@ -300,7 +300,10 @@ class MainWindow(QMainWindow):
         return answer == "discard"
 
     def _replace_setup(self, state, path, created):
-        """Show another setup; the runs and their snapshots are not touched and nothing is computed."""
+        """Show another setup; the runs and their snapshots are not touched and nothing is computed. The embedded model panels
+        start from their defaults, then the saved input of the project's model is applied (an input absent from the file keeps
+        the default, never a value of the previous project)."""
+        self.setup_view.reset_panels()
         self.setup_model.load(state)
         if state.model != "kirchhoff" and state.model_inputs:  # the typed input of the model's own panel, as saved
             panel = self.setup_view.current_panel()
@@ -319,6 +322,7 @@ class MainWindow(QMainWindow):
         """«Новый расчёт»: the initial form of the program, after the unsaved changes are saved or discarded."""
         fresh = SetupState()
         if self.project_path is None and self.setup_model.state == fresh:
+            self.setup_view.reset_panels()  # the panels of models not chosen in this form: their defaults too (M-1)
             self.set_state("setup")  # nothing to replace: the initial form is shown
             return True
         if self.runs.active is not None:

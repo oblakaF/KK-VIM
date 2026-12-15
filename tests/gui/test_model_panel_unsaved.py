@@ -164,3 +164,100 @@ def test_switching_models_and_back_is_not_a_change_and_kirchhoff_ignores_panels(
     main.setup_model.set_choice(model="kirchhoff")
     assert not main.modified  # Kirchhoff–Love: the setup form alone is the project
     main.close()
+
+
+# --- M-1 (QA of KK-VIM-GUI-USER-WORKFLOW-01): the input of one project must not reach another ------------------------------------
+
+def defaults_of(model, qtbot):
+    """The entries of the panel of ``model`` in a fresh application (its own defaults)."""
+    main = make(qtbot)
+    main.setup_model.set_choice(model=model)
+    entries = panel_entries(main.setup_view.current_panel())
+    main.close()
+    return entries
+
+
+def typed(panel, model):
+    panel.set_inputs(INPUTS[model])
+    first = sorted(panel.fields)[0]
+    panel.fields[first].setText("3.5")  # a value no default has
+    panel.policy[sorted(panel.policy)[0]].setText("9")
+    return panel_entries(panel)
+
+
+@pytest.mark.parametrize("model", list(INPUTS))
+def test_m1_a_new_project_starts_every_panel_from_its_defaults(qtbot, tmp_path, model):
+    defaults = defaults_of(model, qtbot)
+    main = make(qtbot)
+    main.setup_model.set_choice(model=model)
+    panel = main.setup_view.current_panel()
+    typed(panel, model)
+    path = tmp_path / "previous.kkv"
+    assert main._write_project(path, None)  # the previous project, saved
+    assert main.new_project()  # nothing unsaved: no question
+    main.setup_model.set_choice(model=model)
+    assert panel_entries(main.setup_view.current_panel()) == defaults and main.project_path is None
+    main.close()
+
+
+@pytest.mark.parametrize("model", list(INPUTS))
+def test_m1_b_discarded_edits_do_not_stay_in_the_panel(qtbot, tmp_path, model):
+    defaults = defaults_of(model, qtbot)
+    main = make(qtbot)
+    main.setup_model.set_choice(model=model)
+    panel = main.setup_view.current_panel()
+    panel.set_inputs(INPUTS[model])
+    saved = tmp_path / "saved.kkv"
+    assert main._write_project(saved, None)
+    restored = panel.inputs()  # values (the fields show them as the file stores them after opening)
+    typed(panel, model)
+    main.ask_unsaved = lambda: "discard"
+    assert main.new_project()
+    main.setup_model.set_choice(model=model)
+    assert panel_entries(panel) == defaults  # «Не сохранять» + new: the defaults, not the discarded edit
+    typed(panel, model)
+    assert main.modified  # the model and its typed input differ from the new (untitled) form
+    assert main.open_project(saved)  # discard again, then open: exactly the saved input
+    assert panel.inputs() == restored and not main.modified
+    main.close()
+
+
+@pytest.mark.parametrize("model", list(INPUTS))
+def test_m1_c_a_file_without_optional_inputs_gets_the_defaults_not_the_previous_project(qtbot, tmp_path, model):
+    import json
+
+    defaults = defaults_of(model, qtbot)
+    main = make(qtbot)
+    main.setup_model.set_choice(model=model)
+    panel = main.setup_view.current_panel()
+    typed(panel, model)
+    assert main._write_project(tmp_path / "previous.kkv", None)
+    sparse = tmp_path / "sparse.kkv"  # a hand-made file: the model with no inputs at all
+    doc = json.loads((tmp_path / "previous.kkv").read_text(encoding="utf-8"))
+    doc["setup"]["model"]["inputs"] = {}
+    sparse.write_text(json.dumps(doc), encoding="utf-8")
+    assert main.open_project(sparse)
+    assert main.setup_model.state.model == model
+    assert panel_entries(panel) == defaults and not main.modified
+    main.close()
+
+
+def test_m1_cancel_and_model_switching_keep_the_current_inputs(qtbot, tmp_path):
+    main = make(qtbot)
+    entries = {}
+    for model in ("fsdt", "r11", "r10", "r12"):  # one project: every panel keeps what was typed while switching
+        main.setup_model.set_choice(model=model)
+        entries[model] = typed(main.setup_view.current_panel(), model)
+    main.setup_model.set_choice(model="tsdt")  # R9 shares the R8 panel: the same typed values, its own theory
+    assert panel_entries(main.setup_view.current_panel()) == entries["fsdt"]
+    for model in ("fsdt", "r11", "r10", "r12"):
+        main.setup_model.set_choice(model=model)
+        assert panel_entries(main.setup_view.current_panel()) == entries[model], model
+    other = tmp_path / "other.kkv"
+    assert main._write_project(other, None)
+    main.setup_view.current_panel().n_x.setValue(30)
+    now = {m: panel_entries(main.setup_view._panel(m)) for m in ("fsdt", "r11", "r10", "r12")}
+    main.ask_unsaved = lambda: "cancel"
+    assert not main.new_project() and not main.open_project(other)
+    assert {m: panel_entries(main.setup_view._panel(m)) for m in now} == now and main.modified
+    main.close()
