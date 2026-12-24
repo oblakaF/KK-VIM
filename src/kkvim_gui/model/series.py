@@ -116,6 +116,8 @@ def _d2_fields(run, requested):
     if not requested:
         return {}
     d2 = None if run is None else getattr(run, "d2", None)
+    if d2 is not None:  # external audit HIGH-02: never a value of a D2 of another supports, input or grid
+        d2 = d2_job.checked(d2, getattr(run, "request", None) or run.outcome.request)
     if d2 is None:
         return {"d2_state": d2_job.NOT_RUN, "d2_reason": "расчёт D2 не выполнялся (точка серии не запускалась)"}
     timing = d2.get("timing") or {}

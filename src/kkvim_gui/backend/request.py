@@ -74,6 +74,10 @@ class RunRequest:
     cert_bits: int | None = None
     cert_time_limit_s: float | None = None
     cert_memory_limit_mb: float | None = None
+    # A request read back from a saved result (backend.saved_run) whose file did not record these method parameters (a historical
+    # format): their values above are the dataclass defaults, not the values of that run. Such a request is never executed
+    # (``kkvim_adapter.check_request``); () for every request of the form and of every new package.
+    unavailable: tuple = ()
 
     @property
     def route(self) -> str | None:
@@ -97,4 +101,18 @@ class RunRequest:
     def as_dict(self) -> dict:
         d = asdict(self)
         d["entered"] = [{"key": k, "text": text, "unit": unit} for k, text, unit in self.entered]
+        d["unavailable"] = list(self.unavailable)
         return d
+
+
+def method_keys(route: str | None, certified: bool = False) -> tuple:
+    """The method parameters of ``route`` that a request carries to its solver (written into every package, ``export._method``)."""
+    if route == ROUTE_R3:
+        return ("tol_inf", "tol_E", "s_min", "s_max", "strict")
+    if route == ROUTE_SSSS_N46:
+        return ("ssss_research", "half_steps")
+    if route in CCCC_ROUTES:
+        return ("half_steps",) + (("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb") if certified else ())
+    if route == ROUTE_R4:
+        return ("r4_mode", "transform", "half_steps")
+    return ()

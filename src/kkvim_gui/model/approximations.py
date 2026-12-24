@@ -274,7 +274,14 @@ class ApproxData:
         return "FD SSSS (Pi_h)" if self.supports == "SSSS" else "D2"
 
     def fem_record(self, q):
-        return (self.fem or {}).get(q)
+        """The live FEM record of load q; a record computed for another supports, plate or load is replaced by one without
+        values that states why (external audit HIGH-02; its own mesh is not required to match the grid)."""
+        from kkvim_gui.backend import fem_job
+
+        record = (self.fem or {}).get(q)
+        problem = fem_job.compatibility_problem(record, self.supports, self.plate, q)
+        return record if not problem else {"state": fem_job.INCOMPATIBLE, "reason": problem,
+                                           "inputs": (record or {}).get("inputs")}
 
     def fem_at(self, q):
         """The centre deflection of the live FEM at q (only an answered FEM with a centre vertex), or None."""

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from kkvim.rectangle_run import run_rectangle_physical
-from kkvim_gui.backend import kkvim_adapter, navier_job, report, series_export, vim_cycles
+from kkvim_gui.backend import d2_job, kkvim_adapter, navier_job, report, series_export, vim_cycles
 from kkvim_gui.model.series import series_data
 from kkvim_gui.model.setup_state import SetupState, to_request
 
@@ -187,7 +187,13 @@ def cccc_request(N, half_steps, b="1"):
 def test_cccc_n1_uses_the_stored_alpha_and_the_d2_reference():
     request = cccc_request(1, 8)
     o = kkvim_adapter.execute(request)
-    d2 = {"state": "ok", "w_centre_m": 6.635089257457487e-05}
+    # The D2 record of this very run (kkvim_d2_worker in this process, the same answer as its job): since the external audit
+    # (HIGH-02) a record without the inputs, scheme and grid of the run is not a reference and gives no difference.
+    from kkvim_d2_worker import compute
+
+    sent = d2_job.worker_input(request)
+    d2 = d2_job.d2_record(d2_job.parse_output(json.dumps(compute(sent)), sent), request)
+    assert d2["state"] == d2_job.OK
     t = vim_cycles.cycle_table(o, d2=d2)
     assert t.supported and t.key == "alpha_centre" and t.norm == "min(a, b)" and t.reference == vim_cycles.D2
     rows = {row["s"]: row for row in o.history}

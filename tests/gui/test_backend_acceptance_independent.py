@@ -559,12 +559,24 @@ def test_r4_failures_are_never_success(monkeypatch):
 
 
 def test_crash_of_the_computing_process_is_an_error_message():
-    request = RunRequest(entered=(), **PLATE, n_x=24, n_y=24, N=2, transform="xyz", half_steps=5)
-    p = process.SolverProcess(request)  # a request the form cannot build: the process crashes inside kkvim
+    # Not a RunRequest at all: the body of the computing process fails with an unexpected exception (a crash, not an input).
+    p = process.SolverProcess(SimpleNamespace(route="ssss_r4"))
     t0 = time.monotonic()
     while p.poll() is None and time.monotonic() - t0 < 60:
         time.sleep(0.05)
     assert p.message[0] == process.CRASH and "Traceback" in p.message[1]
+    p.terminate()
+
+
+def test_unknown_transform_is_refused_before_the_solver():
+    """External audit MEDIUM-03: a transform outside the solver's own set (run_coupled) is an input refusal of check_request,
+    no longer an exception inside kkvim (this request was the crash case of the test above before the audit)."""
+    request = RunRequest(entered=(), **PLATE, n_x=24, n_y=24, N=2, transform="xyz", half_steps=5)
+    p = process.SolverProcess(request)
+    t0 = time.monotonic()
+    while p.poll() is None and time.monotonic() - t0 < 60:
+        time.sleep(0.05)
+    assert p.message[0] == process.INPUT and "преобразование" in p.message[1]
     p.terminate()
 
 

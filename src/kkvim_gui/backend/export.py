@@ -165,22 +165,43 @@ def manifest(outcome: RunOutcome, run_meta: dict | None = None, log=(), files=No
     }
     if outcome.certificate is not None:  # D-075: the certificate record of this run as kkvim wrote it (an optional key of schema 2)
         data["sequence_certificate"] = _plain(outcome.certificate)
+    if outcome.source_integrity is not None:  # a result read back from a saved folder: how that folder was checked
+        data["source_integrity"] = _plain(outcome.source_integrity)
     return data
 
 
 def _method(r) -> dict:
-    """The method parameters of the request that its route uses."""
-    from kkvim_gui.backend.request import CCCC_ROUTES, ROUTE_R3, ROUTE_SSSS_N46
+    """The method parameters of the request that its route uses (``request.method_keys``; R4 also its two derived flags).
 
-    if r.route == ROUTE_R3:
-        keys = ("tol_inf", "tol_E", "s_min", "s_max", "strict")
-    elif r.route == ROUTE_SSSS_N46:
-        keys = ("ssss_research", "half_steps")
-    elif r.route in CCCC_ROUTES:
-        keys = ("half_steps",) + (("cert_bits", "cert_time_limit_s", "cert_memory_limit_mb") if r.certified else ())
-    else:
+    A request read back from a historical result keeps the names it could not restore in ``unavailable`` (their values
+    are written as null): a later package of the same result never presents them as known."""
+    from kkvim_gui.backend.request import ROUTE_R4, method_keys
+
+    keys = method_keys(r.route, r.certified)
+    if r.route == ROUTE_R4:
         keys = ("r4_mode", "research_mode", "stop_on_stabilization", "transform", "half_steps")
-    return {key: getattr(r, key) for key in keys}
+    method = {key: None if key in r.unavailable else getattr(r, key) for key in keys}
+    if r.unavailable:
+        method["unavailable"] = list(r.unavailable)
+    return method
+
+
+INTEGRITY_ALGORITHM = "SHA-256"
+INTEGRITY_ROLE = ("SHA-256 of every listed file of the package, computed when it was written: detects an accidental change or "
+                  "a damaged file. Ordinary digests kept in the same folder — not a signature, not a proof of the authenticity "
+                  "or the scientific validity of the result; manifest.json itself is checked by its consistency with the files.")
+
+
+def sha256_file(path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def integrity_block(paths: dict) -> dict:
+    """The ``integrity`` key of the manifest: SHA-256 of every written file of ``paths`` except the manifest itself."""
+    files = {Path(p).name: sha256_file(p) for name, p in paths.items() if name != "manifest"}
+    return {"algorithm": INTEGRITY_ALGORITHM, "files": dict(sorted(files.items())), "role": INTEGRITY_ROLE}
 
 
 def _header_lines(outcome: RunOutcome) -> list[str]:
@@ -266,6 +287,7 @@ def write_result(outcome: RunOutcome, folder, run_meta=None, log=(), include_fie
     manifest_path = folder / f"manifest{suffix}.json"
     document = manifest(outcome, run_meta, log, files)
     document["moments"] = moments
+    document["integrity"] = integrity_block(paths)
     manifest_path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
     paths["manifest"] = manifest_path
     return paths

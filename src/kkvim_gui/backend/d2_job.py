@@ -55,7 +55,9 @@ STATE_TEXT = {
     FAILED: "процесс МКР D2 не дал ответа",
     CANCELLED: "МКР D2 остановлен пользователем",
     NOT_RUN: "МКР D2 не выполнялся",
+    "incompatible": "МКР D2 рассчитан для другой задачи: с этим расчётом не сравнивается",
 }
+INCOMPATIBLE = "incompatible"
 TITLE = "МКР — двумерный (D2)"
 TITLE_SSSS = "МКР — двумерный SSSS (полная дискретная задача Π_h)"
 SHORT = {"CCCC": "МКР D2", "SSSS": "МКР SSSS"}
@@ -249,11 +251,71 @@ def plain(record: dict | None) -> dict | None:
     return {k: v for k, v in record.items() if k != "field"}
 
 
+def compatibility_problem(record: dict | None, request) -> str:
+    """Why ``record`` is not the two-dimensional FD reference of the run ``request`` ("" if it is; external audit HIGH-02).
+
+    The record must be the scheme of the run's own supports (D2 for CCCC, the SSSS full-discrete Pi_h for SSSS; never one for
+    the other), from the worker contract of that scheme, computed for exactly the same a, b, h, E, nu, q and the same grid
+    (both are discretisations of the run's grid, D-049.1), and its own data must agree with its declared quantities: the
+    field on that grid, the centre node (n_x/2, n_y/2) with w_centre_m the field value there (metres) and beta_a = w_c D/(q a^4)
+    of the worker formula. Exact comparisons (no tolerance): every value is the one the worker returned for this input.
+    A record that did not produce values (pending, failed, ...) is checked for its supports only."""
+    if record is None:
+        return ""
+    supports = request.supports
+    if supports not in SCHEMES:
+        return f"для закрепления {supports} двумерного МКР нет"
+    own = record.get("supports") or (record.get("inputs") or {}).get("supports")
+    if own is not None and own != supports:
+        return f"эталон рассчитан для закрепления {own}, а расчёт — {supports}"
+    if record.get("state") != OK:
+        return ""
+    sent = record.get("inputs")
+    if not isinstance(sent, dict):
+        return "в записи эталона нет входных данных"
+    if sent.get("supports") != supports or record.get("supports") != supports:
+        return f"закрепление эталона {sent.get('supports')!r}, а расчёта {supports}"
+    if sent.get("contract") != WORKERS[supports][1]:
+        return f"контракт эталона {sent.get('contract')!r}, ожидался {WORKERS[supports][1]}"
+    if record.get("scheme") != SCHEMES[supports]:
+        return f"схема эталона {record.get('scheme')!r}, для {supports} — {SCHEMES[supports]}"
+    wrong = [key for key in (*INPUT_KEYS, *GRID_KEYS) if sent.get(key) != getattr(request, key)]
+    if wrong:
+        return "эталон рассчитан для других входных данных или сетки (" + ", ".join(
+            f"{key}: эталон {sent.get(key)!r}, расчёт {getattr(request, key)!r}" for key in wrong) + ")"
+    field = record.get("field")
+    shape = (request.n_x + 1, request.n_y + 1)
+    if field is not None and np.shape(field) != shape:
+        return f"поле эталона {np.shape(field)}, сетка расчёта {shape} узлов"
+    w_c, centre = record.get("w_centre_m"), record.get("centre")
+    if w_c is not None:
+        if not isinstance(centre, dict) or (centre.get("i"), centre.get("j")) != (request.n_x // 2, request.n_y // 2):
+            return f"узел центра эталона {centre!r} не совпадает с узлом (n_x/2, n_y/2) сетки расчёта"
+        if field is not None and float(field[centre["i"], centre["j"]]) != w_c:
+            return "w в центре эталона не равен значению его поля в узле центра"
+        D = record.get("D")
+        if record.get("beta_a") != w_c * D / (request.q * request.a ** 4):
+            return "β_a эталона не равен w_c·D/(q·a⁴) по его же w_c и D"
+    return ""
+
+
+def checked(record: dict | None, request) -> dict | None:
+    """``record`` if it is the FD reference of ``request`` (``compatibility_problem``), otherwise a record without values
+    (state "incompatible") that states the reason: an incompatible reference is never compared."""
+    problem = compatibility_problem(record, request)
+    if not problem:
+        return record
+    return {"state": INCOMPATIBLE, "supports": request.supports,
+            "reason": f"{state_text(INCOMPATIBLE, request.supports)} — {problem}"}
+
+
 def field_difference(record: dict, outcome) -> dict | None:
     """max |w_KK-VIM − w_D2| over the nodes of the common grid (signed value at that node), or None.
 
     Only for an outcome whose field is a result (never a diagnostic field) on exactly the grid of the D2 record."""
     if record is None or record.get("state") != OK or outcome is None or not outcome.has_field or outcome.diagnostic_only:
+        return None
+    if compatibility_problem(record, outcome.request):
         return None
     w = np.asarray(outcome.w)
     if w.shape != record["field"].shape:

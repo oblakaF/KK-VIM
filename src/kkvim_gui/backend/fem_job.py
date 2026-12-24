@@ -52,7 +52,9 @@ STATE_TEXT = {
     FAILED: "процесс МКЭ не дал ответа",
     CANCELLED: "МКЭ остановлен пользователем",
     NOT_RUN: "МКЭ не выполнялся",
+    "incompatible": "МКЭ рассчитан для другой задачи: с этим расчётом не сравнивается",
 }
+INCOMPATIBLE = "incompatible"
 TITLE = "МКЭ — элемент Морли (scikit-fem), рассчитан"
 SHORT = "МКЭ Морли (рассчитан)"
 STORED_TITLE = "МКЭ Морли — сохранённые данные (не рассчитывались)"
@@ -214,6 +216,24 @@ def fem_record(job_record: dict) -> dict:
             "conventions": res.get("conventions"), "units": res.get("units"), "checks": job_record.get("checks"),
             "timing": job_record.get("timing", {}), "runtime": job_record.get("runtime", {}),
             "versions": job_record.get("versions", {}), "arrays": arrays}
+
+
+def compatibility_problem(record: dict | None, supports: str, plate: dict, q: float) -> str:
+    """Why the live FEM ``record`` is not the reference of a run with ``supports``, ``plate`` (a, b, t, E, nu) and load ``q``
+    ("" if it is; external audit HIGH-02). Exact comparison of the inputs the worker received; the Morley mesh m_x x m_y is
+    its own discretisation and is not required to match the grid of the run. A record without inputs states nothing."""
+    inputs = (record or {}).get("inputs")
+    if record is None or not isinstance(inputs, dict):
+        return "" if record is None or record.get("state") != OK else "в записи МКЭ нет входных данных"
+    if record.get("state") == OK and inputs.get("contract") != CONTRACT:
+        return f"контракт МКЭ {inputs.get('contract')!r}, ожидался {CONTRACT}"
+    if inputs.get("supports") != supports:
+        return f"{STATE_TEXT['incompatible']} — МКЭ для закрепления {inputs.get('supports')}, а расчёт — {supports}"
+    wrong = [key for key in INPUT_KEYS if inputs.get(key) != (q if key == "q" else plate.get(key))]
+    if wrong:
+        return f"{STATE_TEXT['incompatible']} — другие входные данные: " + ", ".join(
+            f"{key}: МКЭ {inputs.get(key)!r}, расчёт {q if key == 'q' else plate.get(key)!r}" for key in wrong)
+    return ""
 
 
 def plain(record: dict | None) -> dict | None:

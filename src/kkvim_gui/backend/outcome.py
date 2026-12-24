@@ -88,6 +88,10 @@ class RunOutcome:
     # CCCC N = 2-6, K >= 3 (D-075): {"document": the certificate record written by kkvim (cli_cccc_n23.certificate_document) or
     # None if s >= 3 was never opened, "timing": binary64 and certificate seconds measured separately, "summary": short values}
     certificate: dict | None = None
+    # A result read back from a saved folder (backend.saved_run): {"state": "verified" | "legacy" | "cli", "text", "folder"} — the
+    # digests of a new package were checked, or the folder has none (a package written before them, a CLI folder) and only its
+    # content was checked. None for a run of this session.
+    source_integrity: dict | None = None
 
     def __post_init__(self):
         if self.field_role is not None and self.field_role not in FIELD_ROLES:

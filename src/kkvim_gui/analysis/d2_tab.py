@@ -86,7 +86,9 @@ class D2Tab(QWidget):
         super().__init__(parent)
         set_help_context(self, "verification.d2")
         self.session, self.outcome, self.run = session, outcome, run
-        self.record = run.d2
+        request = getattr(run, "request", None) or getattr(outcome, "request", None)
+        # External audit HIGH-02: a D2 record of another supports, input or grid is shown as not comparable, without values.
+        self.record = run.d2 if request is None else d2_job.checked(run.d2, request)
         d2 = self.record
         ok = d2.get("state") == d2_job.OK
         body = QVBoxLayout()

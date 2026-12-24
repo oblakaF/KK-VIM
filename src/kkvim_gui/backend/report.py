@@ -495,6 +495,8 @@ def write_package(outcome: RunOutcome, folder, run_meta=None, log=(), render=Non
     manifest (``vim_cycles``).
     """
     folder = Path(folder)
+    if d2 is not None:  # external audit HIGH-02: a D2 of another supports, input or grid is written as not comparable
+        d2 = d2_job.checked(d2, outcome.request)
     paths = export.write_result(outcome, folder, run_meta, log)  # refuses an existing non-empty folder
     if render is not None and outcome.has_field:
         paths.update({k: Path(v) for k, v in render(folder).items()})
@@ -526,6 +528,7 @@ def write_package(outcome: RunOutcome, folder, run_meta=None, log=(), render=Non
     paths["report"].write_text(report_html(outcome, files, run_meta, view, comparison, d2, timing, cycles, series),
                                encoding="utf-8")
     data = export.manifest(outcome, run_meta, log, files)
+    data["integrity"] = export.integrity_block(paths)  # every file of the package, the report and its figures included
     data["report_summary"] = export._plain(summary(outcome))
     data["visualization"] = export._plain(view or {})
     if d2 is not None:

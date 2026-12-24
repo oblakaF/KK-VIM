@@ -38,6 +38,8 @@ import math
 import platform
 from importlib import metadata
 
+import numpy as np
+
 from kkvim import (
     cccc_n1,
     cccc_n23,
@@ -53,7 +55,7 @@ from kkvim import (
 from kkvim.coefficients import ERROR_INPUT
 from kkvim.grid import N_MIN
 from kkvim.physical import PhysicalInputError
-from kkvim.r3_input import R_MAX
+from kkvim.r3_input import R_MAX, validate_r3_sides
 from kkvim.rectangle import validated_rectangle_input
 from kkvim.rectangle_run import halfstep_report, run_rectangle_physical
 from kkvim_gui.backend.outcome import (
@@ -282,9 +284,19 @@ def check_request(request: RunRequest) -> list[str]:
                                              request.n_x, request.n_y)
     except PhysicalInputError as exc:
         problems.append(f"Ввод отклонён решателем (ERROR_INPUT): {exc}")
-    if route == ROUTE_R4:
+    if request.unavailable:  # a request read back from a historical saved result: its method is not fully known
+        problems.append("Параметры метода сохранённого расчёта неизвестны (" + ", ".join(request.unavailable) + "): файл их не "
+                        "записал, значения не подставляются, и такой запрос не исполняется")
+    if route == ROUTE_R3:
+        problems += r3_stopping_problems(request)
+    elif route == ROUTE_R4:
         if request.r4_mode not in R4_MODES:
             problems.append(f"Неизвестный режим R4: {request.r4_mode!r}")
+        if request.transform not in coupled_run.TRANSFORMS:  # the solver's own set (run_coupled refuses any other value)
+            problems.append(f"R4: преобразование должно быть одним из {', '.join(coupled_run.TRANSFORMS)}; задано "
+                            f"{request.transform!r}")
+        if not _whole(request.half_steps):  # run_coupled: half_steps is a positive integer
+            problems.append(f"R4: число полушагов должно быть целым не меньше 1, задано {request.half_steps!r}")
         dense = dense_problem(request.transform, request.n_x, request.n_y)
         if dense:
             problems.append(dense)
@@ -313,6 +325,75 @@ def check_request(request: RunRequest) -> list[str]:
 
 def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def r3_stopping_problems(request: RunRequest) -> list[str]:
+    """The stopping configuration of R3 checked before the run by the rule of the controller itself (``controller._parameters``,
+    NUMERICAL_SPEC 11.2, 11.4): every parameter given, tol finite and positive, 1 <= s_min <= s_max, tol_E >= 10 eps_floor —
+    after the strict mode has replaced the tolerances. No limit of the GUI's own."""
+    missing = [name for name in ("tol_inf", "tol_E", "s_min", "s_max") if getattr(request, name) is None]
+    if missing:
+        return ["R3: не заданы параметры остановки " + ", ".join(missing) + " (конфигурация метода неполна)"]
+    if not isinstance(request.strict, bool):
+        return [f"R3: строгий режим должен быть да/нет, задано {request.strict!r}"]
+    try:
+        tol_inf, tol_E = stopping_parameters(request)
+        controller._parameters(request.n_x, request.n_y, tol_inf, tol_E, request.s_min, request.s_max)
+    except (controller._ConfigurationError, TypeError) as exc:
+        return [f"R3: параметры остановки отклонены контроллером: {exc}"]
+    return []
+
+
+class SavedConventionError(ValueError):
+    """A saved field does not satisfy the conventions of the route that wrote it (``backend.saved_run``)."""
+
+
+def saved_plate(a, b, t, E, nu, q, n_x, n_y):
+    """(plate, D) of saved input by the function every solver calls (``validated_rectangle_input``); SavedConventionError if
+    kkvim refuses the input. The saved D must be this value exactly: the same binary64 input and the same arithmetic."""
+    try:
+        return validated_rectangle_input(a, b, t, E, nu, q, n_x, n_y)
+    except (PhysicalInputError, TypeError) as exc:
+        raise SavedConventionError(f"вход сохранённого расчёта отклонён kkvim: {exc}") from None
+
+
+def field_nodes(route: str, plate) -> tuple[np.ndarray, np.ndarray]:
+    """The node coordinates (m) that ``route`` writes for its field, by the same expressions as the route:
+    R3 and R4 — ``Grid1D(a, n).nodes`` (i a / n); CCCC — i h with h = a / n (``outcome_from_cccc``, the CCCC commands);
+    SSSS N = 4-6 — the studied cell a = 1, b = r scaled by a (``cli_ssss._field_arrays``, cell units)."""
+    from kkvim.grid import Grid1D
+
+    if route in CCCC_ROUTES:
+        h_x, h_y = plate.a / plate.n_x, plate.b / plate.n_y
+        return np.array([i * h_x for i in range(plate.n_x + 1)]), np.array([j * h_y for j in range(plate.n_y + 1)])
+    if route == ROUTE_SSSS_N46:
+        control = research_ssss.control_ratio(plate.a, plate.b)
+        r = float(control) if control is not None else plate.b / plate.a
+        a_cell, b_cell = validate_r3_sides(1.0, r)
+        return plate.a * Grid1D(a_cell, plate.n_x).nodes, plate.a * Grid1D(b_cell, plate.n_y).nodes
+    return Grid1D(plate.a, plate.n_x).nodes, Grid1D(plate.b, plate.n_y).nodes
+
+
+def field_convention_problem(route: str, w: np.ndarray, w_bar: np.ndarray, D: float, plate, cell_scaled_r4=False) -> str | None:
+    """Why the saved pair (w, w_bar) is not the pair the route writes, or None. Exact equality: both arrays are written with
+    ``repr`` (round-trip) and the route forms one from the other by one expression of binary64 operations, repeated here on the
+    same values (no tolerance, as ``fem_job.load_package``):
+    R3, R4 and CCCC of the GUI and the CCCC / R3 commands: w_bar = w D / (q a^4) (MATH_SPEC 2.5; ``dimensionless_field``);
+    SSSS N = 4-6: w = w_bar g, g = q a^4 / D (the cell is solved in w_bar); ``run-ssss`` N = 2-3 (``cell_scaled_r4``):
+    w_bar = w / g (``cli_ssss._field_arrays``)."""
+    q, a = plate.q, plate.a
+    if route == ROUTE_SSSS_N46:
+        expected, actual, name = w_bar * (q * a**4 / D), w, "w = w̄ · q a⁴ / D"
+    elif cell_scaled_r4:
+        expected, actual, name = w / (q * a**4 / D), w_bar, "w̄ = w / (q a⁴ / D)"
+    else:
+        expected, actual, name = w * D / (q * a**4), w_bar, "w̄ = w D / (q a⁴)"
+    if not np.array_equal(expected, actual):
+        k = int(np.argmax(expected != actual))
+        i, j = divmod(k, w.shape[1])
+        return (f"нормированное поле не соответствует правилу маршрута ({name}): в узле ({i}, {j}) записано "
+                f"{float(actual[i, j])!r}, по правилу {float(expected[i, j])!r}")
+    return None
 
 
 def certificate_settings(request: RunRequest):

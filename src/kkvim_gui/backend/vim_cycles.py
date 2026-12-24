@@ -34,7 +34,7 @@ a later cycle is not claimed to be more accurate than an earlier one.
 
 from dataclasses import dataclass
 
-from kkvim_gui.backend import export
+from kkvim_gui.backend import d2_job, export, navier_job
 from kkvim_gui.backend.outcome import ROLE_ACCEPTED, ROLE_RESEARCH
 from kkvim_gui.backend.request import CCCC_HALF_STEPS
 
@@ -168,6 +168,8 @@ def centre_series(outcome):
 def _reference(outcome, navier, d2):
     """(kind, state, reason, w_m) of the independent reference associated with the run."""
     supports = outcome.request.supports
+    # External audit HIGH-02: a reference of another supports, scheme, input or grid gives no value (its reason is shown).
+    navier, d2 = navier_job.checked(navier, outcome.request), d2_job.checked(d2, outcome.request)
     if supports == "SSSS":
         if navier is None:
             return NAVIER, None, "эталон Навье для этого расчёта не рассчитывался", None

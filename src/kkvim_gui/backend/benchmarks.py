@@ -32,6 +32,8 @@ from importlib import resources
 
 import numpy as np
 
+from kkvim_gui.backend import d2_job, navier_job
+
 DATA_FILE = "benchmarks_v1.json"
 SCHEMA = "kkvim-gui-benchmarks/1"
 # SHA256 of the canonical JSON of the payload (independent of line endings of the checkout)
@@ -245,6 +247,7 @@ def _compare_live(outcome, nav, fd=None) -> Comparison:
     """The run next to the Navier reference computed for its own inputs (``backend.navier_job`` point record) and, if
     chosen, the SSSS full-discrete solution of the same grid (``backend.d2_job`` record of ``kkvim_ssss_fd_worker``)."""
     r, supports = outcome.request, outcome.request.supports
+    nav, fd = navier_job.checked(nav, r), d2_job.checked(fd, r)
     state = nav.get("state")
     if state == "pending":
         return Comparison(PENDING, "Эталон Навье для этих входных данных ещё вычисляется в отдельном процессе.", supports,
@@ -334,13 +337,15 @@ def compare(outcome, text: str | None = None, navier: dict | None = None, d2: di
     if outcome.diagnostic_only or outcome.is_error or not outcome.requested_completed:
         return Comparison(DIAGNOSTIC, f"Расчёт не завершён так, как запрошено ({outcome.status}): поле — диагностическое, "
                                       "с эталонами не сравнивается.", supports)
+    r = outcome.request
+    # External audit HIGH-02: a live reference of another supports, scheme, input or grid is replaced by a record without
+    # values that states why (d2_job.checked, navier_job.checked) before any number is formed.
+    navier, d2 = navier_job.checked(navier, r), d2_job.checked(d2, r)
     if supports == "SSSS" and navier is not None:
         return _compare_live(outcome, navier, d2)
-    if supports != "CCCC":
+    if supports != "CCCC" and (d2 is None or d2.get("state") != d2_job.INCOMPATIBLE):
         d2 = None  # D2 is the clamped-plate scheme: never a reference of another supports
-    r = outcome.request
-    d2_ok = d2 is not None and d2.get("state") == "ok" and d2.get("w_centre_m") is not None and all(
-        d2["inputs"][key] == getattr(r, key) for key in ("a", "b", "t", "E", "nu", "q", "n_x", "n_y"))
+    d2_ok = d2 is not None and d2.get("state") == "ok" and d2.get("w_centre_m") is not None
     d2_missing = _d2_missing(d2)
     try:
         data = load(text)
