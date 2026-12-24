@@ -107,6 +107,15 @@ def test_valid_legacy_package_without_hashes_still_opens(r3, tmp_path):
     assert np.array_equal(back.w, o.w) and np.array_equal(back.w_bar, o.w_bar)
 
 
+def test_package_of_2026_11_without_model_still_opens(r3, tmp_path):
+    """Packages written before the manifest had ``model`` (GUI of 2026-11) open as legacy; the route follows from supports and N."""
+    o, folder = r3
+    case = copy(folder, tmp_path, legacy=True)
+    edit_manifest(case, lambda m: m.pop("model"))
+    back = saved_run.load(case)
+    assert integrity(back) == LEGACY and back.route == o.route and np.array_equal(back.w, o.w)
+
+
 AUDIT_CHANGES = {
     # HIGH-01 exactly as demonstrated: the w_bar column renamed and a duplicate centre node w = 9 m appended
     "renamed_w_bar_and_duplicate": lambda o: lambda t: t.replace("w_bar [1]", "w_bar_renamed [1]") + "8,8,0.5,0.5,9.0,0.0\n",

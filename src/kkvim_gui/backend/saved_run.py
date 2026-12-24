@@ -364,7 +364,8 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     files = doc.get("files") or {}
     history_name = files.get("history")
     integrity = _verify_digests(folder, doc, (info["field_file"], history_name))
-    inp, st, res, solver, model = doc["input"], doc["statuses"], doc["results"], doc["solver"], doc["model"]
+    inp, st, res, solver = doc["input"], doc["statuses"], doc["results"], doc["solver"]
+    model = doc.get("model") or {}  # packages of 2026-11 did not write it: the route follows from supports and N
     si = {k: _value(inp["si"][k]) for k in SI_KEYS}
     n_x, n_y, N, supports = inp["grid"]["n_x"], inp["grid"]["n_y"], inp["N"], inp["supports"]
     route = route_of(supports, N)
