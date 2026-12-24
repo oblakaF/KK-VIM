@@ -162,9 +162,18 @@ def test_r4_records_the_actual_centre_of_every_completed_half_step():
     rows = {row["s"]: row for row in o.history}
     r = o.request
     for c in t.cycles:
-        assert c.w_norm == rows[c.s]["w_bar_centre"] and c.w_m != rows[c.s]["w_max"]
+        assert c.w_norm == rows[c.s]["w_bar_centre"]
         assert abs(c.w_m - rows[c.s]["w_centre"]) <= 4 * 2.0**-53 * abs(c.w_m)  # w̄ back to metres: a rounding of three products
     assert o.w[r.n_x // 2, r.n_y // 2] == rows[6]["w_centre"]  # the last half-step (no QR after it): the centre of the field
+    # Not max|w|: on this grid the centre is the maximum (w_centre == w_max, on every platform), so the values alone cannot tell
+    # the two apart. A test-only copy of the history gets max|w| values that are deliberately different from the centre (by
+    # construction, not by rounding); the cycles must not change. A table built from max|w| would follow the changed values.
+    decoy = dataclasses.replace(o, history=tuple({**row, "w_max": 1.0 + 7.0 * row["s"] * abs(row["w_max"])} for row in o.history))
+    assert all(row["w_max"] != row["w_centre"] and row["w_max"] > 1.0 for row in decoy.history)
+    t_decoy = vim_cycles.cycle_table(decoy)
+    assert [(c.k, c.s, c.available, c.w_norm, c.w_m, c.delta_w_m) for c in t_decoy.cycles] == \
+           [(c.k, c.s, c.available, c.w_norm, c.w_m, c.delta_w_m) for c in t.cycles]
+    assert all(c.w_m < 1.0 for c in t_decoy.cycles)  # none of the cycle values is a (decoy) max|w|
 
 
 def cccc_request(N, half_steps, b="1"):
