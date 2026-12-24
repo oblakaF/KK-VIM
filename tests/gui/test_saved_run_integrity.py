@@ -49,9 +49,10 @@ def r3(tmp_path_factory):
 def copy(src, tmp_path, name="case", legacy=False):
     dst = tmp_path / name
     shutil.copytree(src, dst)
-    if legacy:
+    if legacy:  # a package as written before the digests: neither the SHA-256 block nor the binary64 quantities
         m = json.loads((dst / "manifest.json").read_text(encoding="utf-8"))
         del m["integrity"]
+        m.pop("binary64_quantities", None)
         (dst / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     return dst
 
@@ -114,6 +115,15 @@ def test_package_of_2026_11_without_model_still_opens(r3, tmp_path):
     edit_manifest(case, lambda m: m.pop("model"))
     back = saved_run.load(case)
     assert integrity(back) == LEGACY and back.route == o.route and np.array_equal(back.w, o.w)
+
+
+def test_new_package_with_its_digests_removed_is_not_downgraded_to_legacy(r3, tmp_path):
+    """QA A13 / portability task: a package of this version (binary64 quantities recorded) without its SHA-256 block is refused."""
+    o, folder = r3
+    case = copy(folder, tmp_path)
+    edit_manifest(case, lambda m: m.pop("integrity"))
+    with pytest.raises(saved_run.SavedRunError, match="удалена"):
+        saved_run.load(case)
 
 
 AUDIT_CHANGES = {

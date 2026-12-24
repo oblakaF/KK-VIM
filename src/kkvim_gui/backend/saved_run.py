@@ -19,8 +19,15 @@ Integrity (EXTERNAL-AUDIT-REMEDIATION-01). Before anything is shown the folder i
   (i, j, x [m], y [m], w [m], w_bar [1]) — a missing normalized column is refused, never replaced by zeros;
 - nodes: every node 0 <= i <= n_x, 0 <= j <= n_y exactly once (no duplicate, missing, negative or out-of-range index), every
   value finite, one coordinate per index;
-- conventions of the route, by exact reproduction with the same binary64 arithmetic (``kkvim_adapter``: no tolerance, as the
-  FEM package of ``fem_job.load_package``): D from the saved input, the node coordinates of the route, the pair (w, w_bar);
+- conventions of the route, by exact reproduction with binary64 arithmetic (``kkvim_adapter``: no tolerance, as the FEM
+  package of ``fem_job.load_package``): D from the saved input, the node coordinates of the route, the pair (w, w_bar).
+  Portability (SAVED-RESULT-PORTABILITY-FIX-01, QA D-1): D and the normalization factor contain t**3, nu**2 and a**4, which
+  Python evaluates with the C pow() of the platform (not required to be correctly rounded). A package of this version
+  records the values its writer used (``binary64_quantities``, covered by the digest ``integrity.manifest_quantities``): the
+  reader checks D, the factor and every node from them by + - * / alone, the same on every platform, and only reports
+  whether its own pow() agrees. A folder without that record (an earlier package, a CLI folder) is checked with the pow() of
+  this platform — exact where both platforms agree; a criterion for platforms that disagree awaits the owner's decision
+  (docs/OPEN_QUESTIONS.md);
 - metadata against the data: route, field role against the solver status (FIELD_ROLE_RULE), field file name, completed s
   against the history, the saved extremum, the D-075 certificate settings against the request;
 - digests: a package written by this version lists the SHA-256 of its files (``manifest.json/integrity``); every listed file
@@ -249,15 +256,55 @@ def _checked(kind: str, folder: Path) -> dict:
     return {"state": kind, "text": INTEGRITY_TEXT[kind], "folder": str(folder)}
 
 
-def _check_field(route, plate, D, x, y, W, B, cell_scaled_r4=False):
-    """The node coordinates and the pair (w, w_bar) exactly as the route writes them (``kkvim_adapter``)."""
+ARITHMETIC_SAME = "pow() этой платформы даёт те же t³, ν², a⁴, что и при записи"
+ARITHMETIC_WRITER = ("pow() этой платформы даёт для {names} другие последние биты, чем при записи; использованы значения "
+                     "записавшей платформы из пакета (защищены SHA-256), D, нормировка и все узлы проверены по ним точно "
+                     "операциями + − × ÷; поле не пересчитывается")
+ARITHMETIC_LOCAL = ("величины t³, ν², a⁴ в папке не записаны: D и нормировка проверены по pow() этой платформы (точно; папка, "
+                    "записанная на платформе с другим pow(), может быть отклонена — критерий не утверждён)")
+
+
+def _saved_D(value) -> float:
+    if not isinstance(value, float) or not math.isfinite(value) or value <= 0.0:
+        raise SavedRunError(f"жёсткость D = {value!r} записана в недопустимом виде")
+    return value
+
+
+def _arithmetic(route, plate, D, quantities, cell_scaled_r4=False):
+    """(quantities used, text): the binary64 quantities that reproduce the saved D and normalization factor.
+
+    Recorded quantities (a package of this version) are checked by + - * / only and kept as the writer's values; without them
+    the pow() of this platform is used (exact, not portable). SavedRunError on any mismatch."""
+    convention = kkvim_adapter.convention_of(route, cell_scaled_r4)
+    local = kkvim_adapter.local_quantities(route, plate.t, plate.E, plate.nu, plate.a, plate.q, cell_scaled_r4)
+    if quantities is None:
+        if local is None:
+            raise SavedRunError("величины D и q a⁴ входных данных не конечны")
+        problem = kkvim_adapter.quantities_problem(local, plate.E, plate.q, D_saved=D)
+        if problem:
+            raise SavedRunError(problem.replace("D записанных величин", "D входных данных"))
+        return local, ARITHMETIC_LOCAL
+    allowed = {convention} | ({kkvim_adapter.CONVENTION_CELL_DIV} if route == ROUTE_R4 else set())  # a re-saved run-ssss N = 2-3
+    if not isinstance(quantities, dict) or quantities.get("convention") not in allowed:
+        raise SavedRunError(f"соглашение нормировки пакета {(quantities or {}).get('convention')!r} не соответствует маршруту "
+                            f"{route} ({convention})")
+    problem = kkvim_adapter.quantities_problem(quantities, plate.E, plate.q, D_saved=D)
+    if problem:
+        raise SavedRunError(problem)
+    labels = {"t_cubed": "t³", "nu_squared": "ν²", "a_fourth": "a⁴"}
+    differ = [labels[k] for k in labels if local is None or local[k] != quantities[k]]
+    return dict(quantities), ARITHMETIC_WRITER.format(names=", ".join(differ)) if differ else ARITHMETIC_SAME
+
+
+def _check_field(route, plate, quantities, x, y, W, B):
+    """The node coordinates (+ - * / of the route) and the pair (w, w_bar) with the D and factor S of ``quantities``."""
     x_expected, y_expected = kkvim_adapter.field_nodes(route, plate)
     for name, saved, expected in (("x", x, x_expected), ("y", y, y_expected)):
         if not np.array_equal(saved, expected):
             k = int(np.argmax(saved != expected))
             raise SavedRunError(f"координата {name} узла {k} = {float(saved[k])!r} m не совпадает с узлом сетки маршрута "
                                 f"{float(expected[k])!r} m (сетка и размеры пластины записаны в файле расчёта)")
-    problem = kkvim_adapter.field_convention_problem(route, W, B, D, plate, cell_scaled_r4)
+    problem = kkvim_adapter.pair_problem(quantities["convention"], W, B, quantities["D"], quantities["scale"])
     if problem:
         raise SavedRunError(problem)
 
@@ -364,6 +411,15 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     files = doc.get("files") or {}
     history_name = files.get("history")
     integrity = _verify_digests(folder, doc, (info["field_file"], history_name))
+    quantities = doc.get("binary64_quantities")
+    block = doc.get("integrity") or {}
+    if (quantities is not None or "manifest_quantities" in block) and integrity != INTEGRITY_VERIFIED:
+        raise SavedRunError("пакет записан с контрольными суммами (в нём есть величины binary64), но запись сумм удалена из "
+                            "manifest.json: целостность не подтверждается, пакет не открывается")
+    if integrity == INTEGRITY_VERIFIED and quantities is not None and \
+            block.get("manifest_quantities") != export.canonical_sha256(export.quantity_subject(doc)):
+        raise SavedRunError("входные данные, D или величины binary64 в manifest.json изменены после сохранения "
+                            "(SHA-256 не совпадает)")
     inp, st, res, solver = doc["input"], doc["statuses"], doc["results"], doc["solver"]
     model = doc.get("model") or {}  # packages of 2026-11 did not write it: the route follows from supports and N
     si = {k: _value(inp["si"][k]) for k in SI_KEYS}
@@ -374,9 +430,9 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     for key, value in (("route", route), ("supports", supports), ("N", N)):
         if model.get(key) not in (None, "", value):
             raise SavedRunError(f"{key} в manifest.json/model ({model.get(key)!r}) не совпадает с входом ({value!r})")
-    plate, D = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), n_x, n_y)
-    if _value(res["D"]) != D:
-        raise SavedRunError(f"D = {_value(res['D'])!r} N·m в manifest.json не равно D входных данных {D!r} N·m")
+    plate, _ = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), n_x, n_y)  # the input checks of kkvim; D is the saved one
+    D = _saved_D(_value(res["D"]))
+    used, arithmetic = _arithmetic(route, plate, D, quantities)
     role = info["field_role"]
     if role not in FIELD_ROLES:
         raise SavedRunError(f"роль поля {role!r} не распознана")
@@ -395,7 +451,7 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     entered = tuple((e["key"], e["text"], e["unit"]) for e in inp.get("entered", []))
     request = _request(si, n_x, n_y, N, supports, entered, method, unavailable)
     x, y, W, B = read_field(folder / info["field_file"], plate.n_x, plate.n_y)
-    _check_field(route, plate, D, x, y, W, B)
+    _check_field(route, plate, used, x, y, W, B)
     _check_extremum(res.get("extremum_by_nodes"), x, y, W, B)
     columns, history = read_history(folder / history_name if history_name else None)
     s = res["s"]
@@ -404,9 +460,9 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     _check_history(history, s)
     certificate = doc.get("sequence_certificate")
     _check_certificate(request, certificate)
-    checked = _checked(integrity, folder)
+    checked = {**_checked(integrity, folder), "arithmetic": arithmetic}
     notes = tuple(doc.get("notes", ())) + (f"Открыт сохранённый расчёт: {folder} (значения прочитаны, не пересчитаны); "
-                                           f"целостность: {checked['text']}",)
+                                           f"целостность: {checked['text']}; арифметика: {arithmetic}",)
     if unavailable:
         notes += ("Параметры метода, не записанные в этом пакете: " + ", ".join(unavailable) + " (не подставляются; расчёт по "
                   "этому запросу не исполняется)",)
@@ -421,7 +477,7 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
         versions=doc["program"].get("versions", {}), route=route,
         field_role=role, requested_completed=requested_completed,
         s_requested=s_requested, decisions=tuple(model.get("decisions", ())),
-        limitations=tuple(doc.get("limitations", ())), certificate=certificate, source_integrity=checked)
+        limitations=tuple(doc.get("limitations", ())), certificate=certificate, source_integrity=checked, quantities=used)
 
 
 def _cli_family(doc: dict) -> tuple[str, str]:
@@ -476,9 +532,10 @@ def _load_cli(folder: Path) -> RunOutcome:
     route = route_of(supports, N)
     if route is None:
         raise SavedRunError(f"N = {N!r}: такого маршрута нет")
-    plate, D = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), _value(inp["n_x"]), _value(inp["n_y"]))
-    if doc.get("D") is None or _value(doc["D"]) != D:
-        raise SavedRunError(f"D в result.json не равно D входных данных {D!r} N·m")
+    plate, _ = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), _value(inp["n_x"]), _value(inp["n_y"]))
+    D = _saved_D(_value(doc.get("D")))
+    cell_scaled = prefix == "kkvim.cli.ssss/" and route == ROUTE_R4
+    used, arithmetic = _arithmetic(route, plate, D, None, cell_scaled)
     if field.get("shape") not in (None, [plate.n_x + 1, plate.n_y + 1]):
         raise SavedRunError(f"размер поля {field.get('shape')} не соответствует сетке {plate.n_x} × {plate.n_y}")
     role = ROLE_OF_CLI.get(field.get("role"))
@@ -490,7 +547,7 @@ def _load_cli(folder: Path) -> RunOutcome:
     if name.name != str(field["file"]):
         raise SavedRunError(f"имя файла поля {field['file']!r} недопустимо")
     x, y, W, B = read_field(folder / name.name, plate.n_x, plate.n_y)
-    _check_field(route, plate, D, x, y, W, B, cell_scaled_r4=prefix == "kkvim.cli.ssss/" and route == ROUTE_R4)
+    _check_field(route, plate, used, x, y, W, B)
     w_max = field.get("w_max")
     if isinstance(w_max, dict):
         i, j = w_max.get("i"), w_max.get("j")
@@ -510,8 +567,9 @@ def _load_cli(folder: Path) -> RunOutcome:
     method, unavailable = _cli_method(prefix, route, doc, inp, certificate)
     request = _request(si, plate.n_x, plate.n_y, N, supports, method=method, unavailable=unavailable)
     _check_certificate(request, certificate)
-    checked = _checked(INTEGRITY_CLI, folder)
-    notes = (f"Открыта папка CLI: {folder} (значения прочитаны, не пересчитаны); целостность: {checked['text']}",)
+    checked = {**_checked(INTEGRITY_CLI, folder), "arithmetic": arithmetic}
+    notes = (f"Открыта папка CLI: {folder} (значения прочитаны, не пересчитаны); целостность: {checked['text']}; "
+             f"арифметика: {arithmetic}",)
     if unavailable:
         notes += ("Параметры метода, не записанные в этой папке: " + ", ".join(unavailable) + " (не подставляются; расчёт по "
                   "этому запросу не исполняется)",)
@@ -527,7 +585,7 @@ def _load_cli(folder: Path) -> RunOutcome:
         D=D, x=frozen_copy(x), y=frozen_copy(y), w=frozen_copy(W),
         w_bar=frozen_copy(B), s=int(s), columns=columns, history=history,
         notes=notes, route=route, field_role=role, requested_completed=role != "diagnostic", certificate=certificate,
-        source_integrity=checked)
+        source_integrity=checked, quantities=used)
 
 
 def _cli_certificate(doc: dict) -> dict | None:

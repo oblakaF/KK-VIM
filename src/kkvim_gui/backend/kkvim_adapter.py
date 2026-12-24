@@ -34,6 +34,7 @@ w_bar = w D / (q a^4) with the reference side a (MATH_SPEC 2.5) is taken from
 taken from the scaled research route for SSSS N = 4-6 and from ``dimensionless_field`` of the CCCC results.
 """
 
+import dataclasses
 import math
 import platform
 from importlib import metadata
@@ -374,26 +375,106 @@ def field_nodes(route: str, plate) -> tuple[np.ndarray, np.ndarray]:
     return Grid1D(plate.a, plate.n_x).nodes, Grid1D(plate.b, plate.n_y).nodes
 
 
-def field_convention_problem(route: str, w: np.ndarray, w_bar: np.ndarray, D: float, plate, cell_scaled_r4=False) -> str | None:
-    """Why the saved pair (w, w_bar) is not the pair the route writes, or None. Exact equality: both arrays are written with
-    ``repr`` (round-trip) and the route forms one from the other by one expression of binary64 operations, repeated here on the
-    same values (no tolerance, as ``fem_job.load_package``):
-    R3, R4 and CCCC of the GUI and the CCCC / R3 commands: w_bar = w D / (q a^4) (MATH_SPEC 2.5; ``dimensionless_field``);
-    SSSS N = 4-6: w = w_bar g, g = q a^4 / D (the cell is solved in w_bar); ``run-ssss`` N = 2-3 (``cell_scaled_r4``):
-    w_bar = w / g (``cli_ssss._field_arrays``)."""
-    q, a = plate.q, plate.a
+# ---- Binary64 quantities of a saved result (KK-VIM-SAVED-RESULT-PORTABILITY-FIX-01) -------------------------------------
+# The solvers form D = E t**3 / (12 (1 - nu**2)) (kkvim.physical.bending_stiffness) and the normalization factor
+# S = q a**4 (w_bar = (w D) / S: R3, R4, CCCC and their commands) or S = (q a**4) / D (the SSSS N = 4-6 cell: w = w_bar S;
+# run-ssss N = 2-3: w_bar = w / S). Python evaluates t**3, nu**2 and a**4 with the C pow() of the platform, which no standard
+# requires to be correctly rounded: another platform can give other last bits (QA D-1). Every other operation here is one
+# IEEE 754 binary64 + - * / (correctly rounded everywhere, the same order as the solver). A package therefore records the
+# three pow() values its writer used; the reader repeats only + - * / on them and never calls pow() for its checks.
+CONVENTION_W_BAR = "w_bar = (w*D)/S, S = q*a4"
+CONVENTION_CELL = "w = w_bar*S, S = (q*a4)/D"
+CONVENTION_CELL_DIV = "w_bar = w/S, S = (q*a4)/D"
+QUANTITY_KEYS = ("t_cubed", "nu_squared", "a_fourth", "D", "scale")
+QUANTITIES_ROLE = ("binary64 values the writer used: t_cubed = t**3, nu_squared = nu**2, a_fourth = a**4 (pow() of the writing "
+                   "platform), D = (E*t_cubed)/(12.0*(1.0 - nu_squared)), scale S as in 'convention'. A reader checks D, S and "
+                   "the field from them by + - * / only (portable); it does not recompute pow().")
+
+
+def powers(t: float, nu: float, a: float) -> tuple[float, float, float]:
+    """(t**3, nu**2, a**4) as the Python of this platform evaluates them (C pow()): the only pow() of the saved-result
+    checks, with exactly the operands and exponents of the solvers (``bending_stiffness``, ``dimensionless_field``)."""
+    return t**3, nu**2, a**4
+
+
+def stiffness_from(E: float, t_cubed: float, nu_squared: float) -> float:
+    """D of ``bending_stiffness`` with its pow() values given: E * t**3 / (12.0 * (1.0 - nu**2)), the same operation order."""
+    return E * t_cubed / (12.0 * (1.0 - nu_squared))
+
+
+def convention_of(route: str, cell_scaled_r4: bool = False) -> str:
     if route == ROUTE_SSSS_N46:
-        expected, actual, name = w_bar * (q * a**4 / D), w, "w = w̄ · q a⁴ / D"
-    elif cell_scaled_r4:
-        expected, actual, name = w / (q * a**4 / D), w_bar, "w̄ = w / (q a⁴ / D)"
+        return CONVENTION_CELL
+    return CONVENTION_CELL_DIV if cell_scaled_r4 else CONVENTION_W_BAR
+
+
+def scale_from(convention: str, q: float, a_fourth: float, D: float) -> float:
+    """S of ``convention`` with a**4 given: q * a**4 or q * a**4 / D (the operation order of the solvers)."""
+    return q * a_fourth if convention == CONVENTION_W_BAR else q * a_fourth / D
+
+
+def pair_problem(convention: str, w: np.ndarray, w_bar: np.ndarray, D: float, S: float) -> str | None:
+    """Why (w, w_bar) is not the pair the route writes with D and S, or None. Exact equality (no tolerance): the arrays are
+    written with repr (round trip) and one is formed from the other elementwise by the binary64 operations repeated here."""
+    if convention == CONVENTION_CELL:
+        expected, actual, name = w_bar * S, w, "w = w̄ · q a⁴ / D"
+    elif convention == CONVENTION_CELL_DIV:
+        expected, actual, name = w / S, w_bar, "w̄ = w / (q a⁴ / D)"
     else:
-        expected, actual, name = w * D / (q * a**4), w_bar, "w̄ = w D / (q a⁴)"
+        expected, actual, name = w * D / S, w_bar, "w̄ = w D / (q a⁴)"
     if not np.array_equal(expected, actual):
         k = int(np.argmax(expected != actual))
         i, j = divmod(k, w.shape[1])
         return (f"нормированное поле не соответствует правилу маршрута ({name}): в узле ({i}, {j}) записано "
                 f"{float(actual[i, j])!r}, по правилу {float(expected[i, j])!r}")
     return None
+
+
+def local_quantities(route: str, t: float, E: float, nu: float, a: float, q: float, cell_scaled_r4: bool = False) -> dict | None:
+    """The binary64 quantities of ``route`` with the pow() of this platform (``powers``), or None if they overflow."""
+    convention = convention_of(route, cell_scaled_r4)
+    try:
+        t3, nu2, a4 = powers(t, nu, a)
+        D = stiffness_from(E, t3, nu2)
+        S = scale_from(convention, q, a4, D)
+    except (OverflowError, ZeroDivisionError):
+        return None
+    if not all(math.isfinite(v) for v in (t3, nu2, a4, D, S)):
+        return None
+    return {"t_cubed": t3, "nu_squared": nu2, "a_fourth": a4, "D": D, "scale": S, "convention": convention,
+            "role": QUANTITIES_ROLE}
+
+
+def quantities_problem(quantities: dict, E: float, q: float, w=None, w_bar=None, D_saved=None) -> str | None:
+    """Why the recorded quantities do not reproduce D, S and the field by + - * / alone, or None (portable, exact)."""
+    if not isinstance(quantities, dict) or quantities.get("convention") not in (CONVENTION_W_BAR, CONVENTION_CELL,
+                                                                                CONVENTION_CELL_DIV):
+        return "запись величин binary64 пакета повреждена"
+    values = [quantities.get(k) for k in QUANTITY_KEYS]
+    if not all(isinstance(v, float) and math.isfinite(v) for v in values):
+        return "запись величин binary64 пакета повреждена (не все значения — конечные числа)"
+    t3, nu2, a4, D, S = values
+    if D_saved is not None and D_saved != D:
+        return f"D = {D_saved!r} N·m результатов не равно D записанных величин {D!r} N·m"
+    if stiffness_from(E, t3, nu2) != D:
+        return f"D = {D!r} N·m не равно E·t³/(12(1 − ν²)) по записанным t³ = {t3!r}, ν² = {nu2!r}: {stiffness_from(E, t3, nu2)!r}"
+    if scale_from(quantities["convention"], q, a4, D) != S:
+        return f"масштаб нормировки {S!r} не равен значению по записанному a⁴ = {a4!r}"
+    if w is not None and w_bar is not None:
+        return pair_problem(quantities["convention"], w, w_bar, D, S)
+    return None
+
+
+def with_quantities(outcome: RunOutcome) -> RunOutcome:
+    """A fresh outcome with the binary64 quantities of its own run (``powers`` in this process: the values of the solver,
+    which evaluated the same pow() here); None where they do not reproduce its D and field exactly (then nothing is recorded)."""
+    r = outcome.request
+    if outcome.D is None or r is None:
+        return outcome
+    local = local_quantities(outcome.route or r.route, r.t, r.E, r.nu, r.a, r.q)
+    if local is None or quantities_problem(local, r.E, r.q, outcome.w, outcome.w_bar, outcome.D):
+        return outcome
+    return dataclasses.replace(outcome, quantities=local)
 
 
 def certificate_settings(request: RunRequest):
@@ -435,7 +516,11 @@ def stopping_parameters(request: RunRequest) -> tuple[float, float]:
 
 
 def execute(request: RunRequest) -> RunOutcome:
-    """Run the solver for the request and return a copy of its result."""
+    """Run the solver for the request and return a copy of its result (with the binary64 quantities of its run)."""
+    return with_quantities(_execute(request))
+
+
+def _execute(request: RunRequest) -> RunOutcome:
     problems = check_request(request)
     if problems:
         raise AdapterInputError("; ".join(problems))

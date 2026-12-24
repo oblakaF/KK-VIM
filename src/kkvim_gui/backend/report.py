@@ -511,7 +511,7 @@ def write_package(outcome: RunOutcome, folder, run_meta=None, log=(), render=Non
                   "role": "executed for this run in a separate process; the same discrete problem as KK-VIM CCCC "
                           "(D-049.1, D-049.8); not stored benchmark data and not a qualified result"}
         paths["d2_result"] = folder / D2_RESULT_FILE
-        paths["d2_result"].write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        export.write_text_file(paths["d2_result"], export.json_text(result))
     run_id = (run_meta or {}).get("run_id")
     if cycles is not None:
         paths["vim_cycles"] = folder / vim_cycles.CSV_FILE
@@ -525,10 +525,9 @@ def write_package(outcome: RunOutcome, folder, run_meta=None, log=(), render=Non
     suffix = "_TEST-DATA" if outcome.is_demo else ""
     paths["report"] = folder / f"report{suffix}.html"
     files = {name: path.name for name, path in paths.items() if name != "manifest"}
-    paths["report"].write_text(report_html(outcome, files, run_meta, view, comparison, d2, timing, cycles, series),
-                               encoding="utf-8")
+    export.write_text_file(paths["report"], report_html(outcome, files, run_meta, view, comparison, d2, timing, cycles, series))
     data = export.manifest(outcome, run_meta, log, files)
-    data["integrity"] = export.integrity_block(paths)  # every file of the package, the report and its figures included
+    data["integrity"] = export.integrity_block(paths, data)  # every file of the package, the report and its figures included
     data["report_summary"] = export._plain(summary(outcome))
     data["visualization"] = export._plain(view or {})
     if d2 is not None:
@@ -543,5 +542,5 @@ def write_package(outcome: RunOutcome, folder, run_meta=None, log=(), render=Non
         data["vim_cycles"] = {**vim_cycles.plain(cycles, run_id),
                               "series_id": None if series is None else series.series_id,
                               "files_sha256": {paths[k].name: _sha256(paths[k]) for k in names if k in paths}}
-    paths["manifest"].write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    export.write_text_file(paths["manifest"], export.json_text(data))
     return paths

@@ -92,6 +92,11 @@ class RunOutcome:
     # digests of a new package were checked, or the folder has none (a package written before them, a CLI folder) and only its
     # content was checked. None for a run of this session.
     source_integrity: dict | None = None
+    # The binary64 values the run used for D and the normalization (kkvim_adapter.QUANTITY_KEYS: t**3, nu**2, a**4 of the
+    # writing platform, D, the factor S and its convention). Set for a fresh run (kkvim_adapter.with_quantities) and kept
+    # from a saved folder, so that a re-saved result records the values of the platform that computed its field, never a
+    # recomputation. None where not recorded (a demo, a run without D).
+    quantities: dict | None = None
 
     def __post_init__(self):
         if self.field_role is not None and self.field_role not in FIELD_ROLES:
