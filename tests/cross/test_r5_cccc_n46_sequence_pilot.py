@@ -239,7 +239,19 @@ def test_summary_marks_unavailable_values(tmp_path):
 
 # 11 --------------------------------------------------------------------------------------------------------------------------------
 
-def test_production_guard_of_s3_unchanged():
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
+
+
+def test_production_guard_of_s3_unchanged(monkeypatch):
+    """D-075: production opens s = 3 only through the certificate of the run; a gate that does not pass stops before the QR as before."""
+    refuse_the_gate(monkeypatch)
     res = c46.run_cccc_n46_physical(*PLATE.values(), 10, 10, 4, 8)
     assert res.status == c46.STOPPED_RANK_GUARD_UNCERTIFIED and len(res.steps) == 3
     assert res.steps[2].qr_executed is False and res.steps[2].G is None and res.steps[2].V is None

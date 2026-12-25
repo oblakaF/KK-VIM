@@ -37,7 +37,7 @@ FIGURE_TITLES = {
     "section_y": "Сечение w(y) при выбранном x_i",
     "history": "Изменение поля по полушагам (ε^∞, ε^E)",
     "energy": "Энергия Π_h по полушагам",
-    "vim_cycles": "Циклы VIM-1–3: прогиб в центре и эталон",
+    "vim_cycles": "Циклы 1–3: прогиб в центре и эталон",
     "d2_section_x": "КК-ВИМ и МКР D2: сечение при y_j",
     "d2_section_y": "КК-ВИМ и МКР D2: сечение при x_i",
     "load_series": "Нагрузка — прогиб",
@@ -52,7 +52,7 @@ TABLE_TITLES = {
     "field_table": "Значения во всех узлах (поле решателя)",
     "history_table": "История полушагов",
     "comparison_table": "Сравнение с независимыми эталонами",
-    "vim_cycles_table": "Циклы VIM-1–3 (таблица)",
+    "vim_cycles_table": "Циклы 1–3 (таблица)",
     "d2_field_table": "Поле МКР D2 во всех узлах",
     "chart_data": "Данные графиков (исходные значения видимых кривых)",
     "moments_table": "R6: моменты и напряжения во всех узлах и сводка (moments_*.csv, moments.json)",
@@ -317,13 +317,13 @@ def write_pdf(window, path, lang, figures, items, meta):
     else:
         doc.paragraph(comparison.reason or "Сравнения с числами нет.")
     table = window.cycles.table
-    doc.heading("6. Циклы VIM-1–3", 1)
+    doc.heading("6. Циклы 1–3", 1)
     if table.supported:
         states = (table.partial, *table.cycles)
         doc.table(("Состояние", "k", "s", "w, mm", "Δw/w_эт, %", "На графике", "Примечание"),
                   [(lambda t: (t[0], t[1], t[2], fmt(t[4], 8), fmt(t[9], 6), "да" if t[10] else "нет", t[11]))(
                       table_row(c, table)) for c in states])
-        doc.paragraph("VIM-1 = s = 2, VIM-2 = s = 4, VIM-3 = s = 6 — обозначения интерфейса, не отдельные методы и не N; "
+        doc.paragraph("Цикл 1 = s = 2, Цикл 2 = s = 4, Цикл 3 = s = 6 — обозначения интерфейса, не отдельные методы и не N; "
                       "отсутствующие циклы не подставляются.", 7.5, "#555555")
     else:
         doc.paragraph(table.route_reason)

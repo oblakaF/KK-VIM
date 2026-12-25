@@ -1,4 +1,4 @@
-"""VIM-1, VIM-2, VIM-3 of one KK-VIM run (GUI-VIM-CYCLES-123-01), without Qt.
+"""Cycles 1, 2, 3 of one KK-VIM run (GUI-VIM-CYCLES-123-01; labelled «Цикл k» since GUI-VIM-N16-COMPARISON-01), without Qt.
 
 - VIM-k is the state after the completed full cycle k, s = 2k (D-030), of ONE run; s = 1 (k = 0) is never VIM-1;
 - values come from the stored half-step history of that run (R3: w_bar_centre; CCCC: alpha_centre), never from the final
@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from kkvim.rectangle_run import run_rectangle_physical
-from kkvim_gui.backend import kkvim_adapter, navier_job, report, series_export, vim_cycles
+from kkvim_gui.backend import d2_job, kkvim_adapter, navier_job, report, series_export, vim_cycles
 from kkvim_gui.model.series import series_data
 from kkvim_gui.model.setup_state import SetupState, to_request
 
@@ -48,10 +48,10 @@ def case_a():
 
 def test_labels_map_to_s_equal_2k_and_never_to_n():
     assert vim_cycles.K_MAX == 3
-    assert [vim_cycles.label(k) for k in (1, 2, 3)] == ["VIM-1", "VIM-2", "VIM-3"]
-    assert vim_cycles.cycle_text(1) == "VIM-1 (k = 1, s = 2: Y¹, X²)"
-    assert vim_cycles.cycle_text(3) == "VIM-3 (k = 3, s = 6: Y⁵, X⁶)"
-    assert "не N = 1, 2, 3" in vim_cycles.OWNER_NOTE and "не обозначения авторов" in vim_cycles.OWNER_NOTE
+    assert [vim_cycles.label(k) for k in (1, 2, 3)] == ["Цикл 1", "Цикл 2", "Цикл 3"]
+    assert vim_cycles.cycle_text(1) == "Цикл 1 (k = 1, s = 2: Y¹, X²)"
+    assert vim_cycles.cycle_text(3) == "Цикл 3 (k = 3, s = 6: Y⁵, X⁶)"
+    assert "не приближения VIM-2, VIM-3" in vim_cycles.OWNER_NOTE and "не обозначения авторов" in vim_cycles.OWNER_NOTE
 
 
 @pytest.mark.parametrize(("s", "text"), [(1, "s = 1: только Y¹, полного цикла нет (k = 0)"),
@@ -71,7 +71,7 @@ def test_case_a_values_are_the_half_steps_2_4_6_of_the_run(case_a):
     assert t.partial.label == "s = 1 (k = 0)" and t.partial.k == 0 and t.partial.s == 1 and not t.partial.on_graph
     rows = {row["s"]: row for row in o.history}
     for k, c in enumerate(t.cycles, start=1):
-        assert (c.label, c.k, c.s, c.direction) == (f"VIM-{k}", k, 2 * k, "X")
+        assert (c.label, c.k, c.s, c.direction) == (f"Цикл {k}", k, 2 * k, "X")
         assert c.available and c.on_graph and c.reason == ""
         assert c.w_norm == rows[2 * k]["w_bar_centre"]  # the stored value of the row s = 2k, unchanged
         assert c.w_m == rows[2 * k]["w_bar_centre"] * request.q * request.a ** 4 / o.D  # MATH_SPEC 2.5, as specified
@@ -139,12 +139,41 @@ def test_odd_grid_has_no_centre_value():
 
 
 def test_route_without_centre_history_is_unavailable():
-    st = SetupState().with_choice(N=2).with_text("n_x", "16").with_text("n_y", "8")
+    """A route without a centre value per half-step (here: R4 history as recorded before the telemetry of
+    KK-VIM-GUI-USER-WORKFLOW-01, the key removed) states every cycle unavailable and substitutes nothing (not max|w|)."""
+    import dataclasses
+
+    st = SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "16").with_text("n_y", "8").with_text("half_steps", "6")
     o = kkvim_adapter.execute(to_request(st))
-    assert o.solver == "R4"
+    assert o.solver == "R4" and o.s == 6
+    old = dataclasses.replace(o, history=tuple({k: v for k, v in row.items() if k not in ("w_centre", "w_bar_centre")}
+                                               for row in o.history))
+    t = vim_cycles.cycle_table(old)
+    assert not t.drawn and all(not c.available and c.w_m is None for c in (t.partial, *t.cycles))
+    assert all("не записал значение в центре" in c.reason for c in t.cycles)
+
+
+def test_r4_records_the_actual_centre_of_every_completed_half_step():
+    """KK-VIM-GUI-USER-WORKFLOW-01, 5: the cycles of R4 are the stored centre values of the half-steps s = 2k (never max|w|)."""
+    st = SetupState().with_choice(N=2, r4_mode="research_fixed").with_text("n_x", "16").with_text("n_y", "8").with_text("half_steps", "6")
+    o = kkvim_adapter.execute(to_request(st))
     t = vim_cycles.cycle_table(o)
-    assert not t.supported and "max|w|" in t.route_reason and not t.drawn
-    assert all(not c.available and c.reason == t.route_reason for c in (t.partial, *t.cycles))
+    assert t.supported and t.key == "w_bar_centre" and [c.available for c in t.cycles] == [True, True, True]
+    rows = {row["s"]: row for row in o.history}
+    r = o.request
+    for c in t.cycles:
+        assert c.w_norm == rows[c.s]["w_bar_centre"]
+        assert abs(c.w_m - rows[c.s]["w_centre"]) <= 4 * 2.0**-53 * abs(c.w_m)  # w̄ back to metres: a rounding of three products
+    assert o.w[r.n_x // 2, r.n_y // 2] == rows[6]["w_centre"]  # the last half-step (no QR after it): the centre of the field
+    # Not max|w|: on this grid the centre is the maximum (w_centre == w_max, on every platform), so the values alone cannot tell
+    # the two apart. A test-only copy of the history gets max|w| values that are deliberately different from the centre (by
+    # construction, not by rounding); the cycles must not change. A table built from max|w| would follow the changed values.
+    decoy = dataclasses.replace(o, history=tuple({**row, "w_max": 1.0 + 7.0 * row["s"] * abs(row["w_max"])} for row in o.history))
+    assert all(row["w_max"] != row["w_centre"] and row["w_max"] > 1.0 for row in decoy.history)
+    t_decoy = vim_cycles.cycle_table(decoy)
+    assert [(c.k, c.s, c.available, c.w_norm, c.w_m, c.delta_w_m) for c in t_decoy.cycles] == \
+           [(c.k, c.s, c.available, c.w_norm, c.w_m, c.delta_w_m) for c in t.cycles]
+    assert all(c.w_m < 1.0 for c in t_decoy.cycles)  # none of the cycle values is a (decoy) max|w|
 
 
 def cccc_request(N, half_steps, b="1"):
@@ -158,7 +187,13 @@ def cccc_request(N, half_steps, b="1"):
 def test_cccc_n1_uses_the_stored_alpha_and_the_d2_reference():
     request = cccc_request(1, 8)
     o = kkvim_adapter.execute(request)
-    d2 = {"state": "ok", "w_centre_m": 6.635089257457487e-05}
+    # The D2 record of this very run (kkvim_d2_worker in this process, the same answer as its job): since the external audit
+    # (HIGH-02) a record without the inputs, scheme and grid of the run is not a reference and gives no difference.
+    from kkvim_d2_worker import compute
+
+    sent = d2_job.worker_input(request)
+    d2 = d2_job.d2_record(d2_job.parse_output(json.dumps(compute(sent)), sent), request)
+    assert d2["state"] == d2_job.OK
     t = vim_cycles.cycle_table(o, d2=d2)
     assert t.supported and t.key == "alpha_centre" and t.norm == "min(a, b)" and t.reference == vim_cycles.D2
     rows = {row["s"]: row for row in o.history}
@@ -172,15 +207,15 @@ def test_cccc_n1_uses_the_stored_alpha_and_the_d2_reference():
     assert vim_cycles.cycle_table(o).reference_reason.startswith("МКР D2 для этого расчёта не выбран")
 
 
-def test_cccc_n2_has_at_most_vim_1():
+def test_cccc_n2_with_two_half_steps_has_only_cycle_1():
     request = cccc_request(2, 2, b="1,4")
     o = kkvim_adapter.execute(request)
     assert (o.solver, o.status, o.s) == ("CCCC-N23", "COMPLETED_FIXED_HALF_STEPS", 2)  # RN-5/RT-7 passed (32 x 32)
     t = vim_cycles.cycle_table(o)
     assert [c.k for c in t.cycles if c.available] == [1] and t.cycles[0].on_graph
     assert not t.criterion_met and o.mark.startswith("RESEARCH_ONLY")
-    for c in t.cycles[1:]:
-        assert not c.available and c.w_m is None and "допускает не более s = 2" in c.reason and "RN-5/RT-7" in c.reason
+    for c in t.cycles[1:]:  # K = 2 asked for: s = 4, 6 were not executed and nothing is put in their place
+        assert not c.available and c.w_m is None and "не выполнялся" in c.reason
 
 
 def test_csv_rows_are_the_table_records(case_a, tmp_path):
@@ -190,7 +225,7 @@ def test_csv_rows_are_the_table_records(case_a, tmp_path):
     vim_cycles.write_csv(path, [(7, t)])
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
     rows = list(csv.DictReader(lines))
-    assert [r["label"] for r in rows] == ["s = 1 (k = 0)", "VIM-1", "VIM-2", "VIM-3"]
+    assert [r["label"] for r in rows] == ["s = 1 (k = 0)", "Цикл 1", "Цикл 2", "Цикл 3"]
     for r, c in zip(rows, (t.partial, *t.cycles), strict=True):
         assert float(r["w_KKVIM_m [m]"]) == c.w_m and float(r["w_Navier_m [m]"]) == navier["w_m"]
         assert float(r["delta_w_m [m]"]) == c.delta_w_m and float(r["delta_percent [%]"]) == c.delta_pct
@@ -211,7 +246,7 @@ def test_package_records_the_cycles_and_their_sha256(case_a, tmp_path):
     assert [s["w_KKVIM_m"] for s in rec["states"]] == [c.w_m for c in (t.partial, *t.cycles)]
     assert rec["s"] == 8 and rec["k"] == 4 and rec["criterion_met"] is True and rec["run_id"] == 3
     html = paths["report"].read_text(encoding="utf-8")
-    assert "6в. Полные циклы одного расчёта КК-ВИМ: VIM-1, VIM-2, VIM-3" in html and "vim_cycles.csv" in html
+    assert "6в. Полные циклы одного расчёта КК-ВИМ: Цикл 1, Цикл 2, Цикл 3" in html and "vim_cycles.csv" in html
     with pytest.raises(FileExistsError):  # an existing package is never overwritten
         report.write_package(o, tmp_path / "pkg", {"run_id": 3}, cycles=t)
 
@@ -238,7 +273,7 @@ def test_series_points_use_their_own_runs_and_the_series_export(tmp_path):
     manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
     entry = manifest["files"]["load_series_vim_cycles"]
     assert entry["sha256"] == hashlib.sha256(paths["load_series_vim_cycles"].read_bytes()).hexdigest()
-    assert manifest["vim_cycles"]["points_on_curve"] == {"VIM-1": 2, "VIM-2": 2, "VIM-3": 2}
+    assert manifest["vim_cycles"]["points_on_curve"] == {"Цикл 1": 2, "Цикл 2": 2, "Цикл 3": 2}
     lines = [x for x in paths["load_series_vim_cycles"].read_text(encoding="utf-8").splitlines() if not x.startswith("#")]
     rows = list(csv.DictReader(lines))
     assert len(rows) == 3 * 4 and {r["run_id"] for r in rows} == {"1", "2", "3"}

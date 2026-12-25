@@ -14,7 +14,7 @@ figures carry the session-wide "Графики RU | EN" switch.
 - «МКР D2» (``analysis.d2_tab``): only for a CCCC run with «МКР — двумерный (D2)» chosen: the D2 solution computed for
   the run's own inputs in a separate process (``RunRecord.d2``), sections next to KK-VIM, node values and the timings of
   both methods; when D2 did not run the tab states why. D2 is also a row of «Сравнение с эталоном».
-- «Циклы VIM-1–3» (``analysis.cycles_tab``, GUI-VIM-CYCLES-123-01): the centre deflection after the completed full
+- «Циклы 1–3» (``analysis.cycles_tab``, GUI-VIM-CYCLES-123-01): the centre deflection after the completed full
   cycles k = 1, 2, 3 of this run (s = 2, 4, 6; owner's display labels, not methods and not N) from its stored half-step
   history, next to the run's reference (Navier for SSSS, D2 for CCCC); rebuilt when a pending reference arrives.
 - «Нагрузка — прогиб» (``analysis.series``): only for a run of a finished load series.
@@ -406,12 +406,12 @@ class AnalysisWindow(QMainWindow):
         self._watch_tools()
 
     def _add_d2_tab(self):
-        from kkvim_gui.analysis.d2_tab import TAB_TITLE, TAB_TOOLTIP, D2Tab
+        from kkvim_gui.analysis.d2_tab import D2Tab, tab_title, tab_tooltip
 
         self.d2_tab = D2Tab(self.session, self.outcome, self.run, trailing=(FigureLanguageSwitch(self.session),))
         index = self.tabs.indexOf(self.comparison) + 1
-        self.tabs.insertTab(index, self.d2_tab, TAB_TITLE)
-        self.tabs.setTabToolTip(index, TAB_TOOLTIP)
+        self.tabs.insertTab(index, self.d2_tab, tab_title(self.run.d2))
+        self.tabs.setTabToolTip(index, tab_tooltip(self.run.d2))
         self._watch_tools()
 
     def set_navier(self, navier):

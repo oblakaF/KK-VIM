@@ -245,7 +245,7 @@ def check_companion(rows, nx, ny):
 
 @pytest.mark.parametrize("N", [2, 3, 4, 5, 6])
 @pytest.mark.parametrize("shape", ["square", "rectangle"])
-def test_cccc_n2_n6_production_halfsteps_are_the_projections_and_s3_stops(N, shape):
+def test_cccc_n2_n6_production_halfsteps_are_the_projections_and_s3_only_through_the_certificate(N, shape):
     import kkvim.cccc_n23 as n23
     import kkvim.cccc_n46 as n46
 
@@ -253,11 +253,12 @@ def test_cccc_n2_n6_production_halfsteps_are_the_projections_and_s3_stops(N, sha
         b, nx, ny, D, q = 1.0, max(2 * N + 2, 8), max(2 * N + 2, 8), 1.0, 1.0
     else:  # x and y not interchangeable; D != 1 and q < 0 (scaling and the sign of the load)
         b, nx, ny, D, q = 1.4, max(2 * N + 2, 12), 16, 3.7e3, -5.0e3
-    run = (n23.run_cccc_n23 if N <= 3 else n46.run_cccc_n46)(1.0, b, D, q, nx, ny, N, 3)
+    run = (n23.run_cccc_n23 if N <= 3 else n46.run_cccc_n46)(1.0, b, D, q, nx, ny, N, 4)
     check("CCCC", 1.0, b, nx, ny, D, q, _cccc_rows(run.steps), _sines(nx, N, odd=False, square=True), N)  # first
     check_companion(run.steps, nx, ny)
-    assert [st.s for st in run.steps if st.done] == [1, 2]
-    assert run.status == n23.STOPPED_RANK_GUARD_UNCERTIFIED and not run.steps[-1].done  # s = 3 is not executed in production
+    assert [st.s for st in run.steps if st.done] == [1, 2, 3, 4]  # D-075: s = 3, 4 executed only through the certificate of this run
+    assert run.status == n23.COMPLETED_FIXED_HALF_STEPS and run.sequence_certificate["outcome"] == "CERTIFIED"
+    assert all(st.e3["E3"] for st in run.steps[2:]) and run.sequence_certificate["certified_rows"] == 4
     second = run.steps[1]
     assert second.rn5["certified"] and second.rt7["passed"]  # s = 2 used G2 only after RN-5 and RT-7
 

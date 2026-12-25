@@ -319,7 +319,7 @@ def test_a_repeated_run_is_equal_bit_for_bit(N):
 # --- 6. the domain ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("changes, N, half_steps", [
-    ({}, 1, 1), ({}, 2, 1), ({}, 3, 1), ({}, 7, 1), ({}, 0, 1), ({}, True, 1), ({}, 4.0, 1), ({}, 4, 0), ({}, 4, 9), ({}, 4, 1.0),
+    ({}, 1, 1), ({}, 2, 1), ({}, 3, 1), ({}, 7, 1), ({}, 0, 1), ({}, True, 1), ({}, 4.0, 1), ({}, 4, 0), ({}, 4, 33), ({}, 4, 1.0),
     ({"n_x": 8}, 4, 1), ({"n_y": 10}, 5, 1), ({"n_x": 12}, 6, 1), ({"n_y": 1281}, 4, 1), ({"n_x": 1281}, 6, 1),
     ({"b": 5.5}, 4, 1), ({"b": 0.19}, 6, 1),
 ])
@@ -542,15 +542,27 @@ def test_a_failed_factorization_at_s2_is_a_protective_stop(monkeypatch):
     assert result.status == cn.PROTECTIVE_STOP_FACTORIZATION and result.half_steps_completed == 1 and result.steps[1].V is None
 
 
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
+
+
 @pytest.mark.parametrize("half_steps", [3, 8])
 def test_s3_stops_before_qr_assembly_and_solve(monkeypatch, half_steps):
+    """D-075.3 (was D-065, 7 G via D-068): a gate that does not pass stops before the QR; nothing of s = 3 is computed."""
     counts = _counting(monkeypatch)
+    refuse_the_gate(monkeypatch)
     result = run2(4, half_steps)
     assert result.status == cn.STOPPED_RANK_GUARD_UNCERTIFIED and result.half_steps_completed == 2 and len(result.steps) == 3
     assert counts["orthonormalise"] == 2 and counts["_solve_given"] == 2 and counts["solve_bc"] == 2  # nothing of s = 3
     third = result.steps[2]
     assert (third.s, third.direction, third.qr_executed, third.status) == (3, "Y", False, result.status)
-    assert third.G is None and third.A is None and third.V is None and "s = 3" in third.reason and "D-068" in third.reason
+    assert third.G is None and third.A is None and third.V is None and "s = 3" in third.reason and "D-075" in third.reason
     assert np.array_equal(result.field(), run2(4, 2).field())  # the field of s = 2, diagnostic
 
 

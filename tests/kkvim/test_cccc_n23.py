@@ -326,7 +326,7 @@ def test_the_guard_at_exactly_100u_passes(monkeypatch):
 
 
 @pytest.mark.parametrize("changes, N, half_steps", [
-    ({}, 1, 1), ({}, 4, 1), ({}, True, 1), ({}, 2.0, 1), ({}, 2, 0), ({}, 2, 9), ({}, 2, 1.0),
+    ({}, 1, 1), ({}, 4, 1), ({}, True, 1), ({}, 2.0, 1), ({}, 2, 0), ({}, 2, 33), ({}, 2, 1.0),
     ({"n_x": 6}, 2, 1), ({"n_y": 1281}, 2, 1), ({"b": 5.5}, 2, 1), ({"b": 0.19}, 3, 1),
 ])
 def test_outside_the_domain_nothing_is_computed(monkeypatch, changes, N, half_steps):
@@ -534,20 +534,33 @@ def test_an_unestablished_premise_at_s2_is_refused(monkeypatch):
 
 
 @pytest.mark.parametrize("N", [2, 3])
-@pytest.mark.parametrize("half_steps", range(3, 9))
-def test_s3_stops_before_qr(monkeypatch, N, half_steps):
+@pytest.mark.parametrize("half_steps", [3, 8, 32])
+def test_s3_stops_before_qr_when_the_certificate_is_not_established(monkeypatch, N, half_steps):
+    """D-075.3 (was D-065, 7 G): without E-1/E-2 of this run no QR of X, no assembly, no solve of s = 3."""
     counts, qr_calls = _counting(monkeypatch)
     two = run(N, 2)
     twice, qr_twice = dict(counts), len(qr_calls)
     counts.clear()
     qr_calls.clear()
+    refuse_the_gate(monkeypatch)
     result = run(N, half_steps)
     assert counts == twice and len(qr_calls) == qr_twice  # no QR of X, no assembly, no solve of s = 3
     assert result.status == cn.STOPPED_RANK_GUARD_UNCERTIFIED and result.half_steps_completed == 2 and len(result.steps) == 3
     third = result.steps[2]
     assert third.s == 3 and third.direction == "Y" and third.qr_executed is False and third.G is None and third.A is None
-    assert third.given is result.steps[1].V and result.steps[1].status == cn.HALF_STEP_DONE and "s ≥ 3" in result.reason
+    assert third.given is result.steps[1].V and result.steps[1].status == cn.HALF_STEP_DONE and "D-075" in result.reason
+    assert "не доказывает потери ранга" in result.reason and result.sequence_certificate["outcome"] == "E2_NOT_ESTABLISHED"
     assert np.array_equal(result.field(), two.field())
+
+
+def refuse_the_gate(monkeypatch, verdict="E2_NOT_ESTABLISHED"):
+    """D-075.3: the certificate of this run does not establish E-1/E-2 (injected); the gate refuses before the QR."""
+    import kkvim.cccc_sequence_certificate as seqcert
+
+    def gate(self, s, steps, actual):
+        return {"passed": False, "row": {"s": s, "verdict": verdict, "reason": "injected"}}
+
+    monkeypatch.setattr(seqcert.SequenceCertificate, "gate_before_qr", gate)
 
 
 def test_a_proven_dependence_of_x_stops_s3_before_qr(monkeypatch):

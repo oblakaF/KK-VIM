@@ -8,8 +8,13 @@ receives a KK-VIM field or result, and the KK-VIM result is never changed by it:
 
 D2 is an independent implementation of the SAME discrete problem as KK-VIM CCCC (D-049.1, D-049.8): a difference between
 KK-VIM and D2 is the difference of the low-rank KK-VIM approximation from the full discrete solution on the same grid, not
-an error of the continuous plate model, and agreement does not check the grid error. D2 is offered for CCCC only; SSSS
-keeps the Navier reference (``backend.navier_job``).
+an error of the continuous plate model, and agreement does not check the grid error.
+
+SSSS (task KK-VIM-LIVE-LINEAR-COMPARISON-01): the same job machinery starts ``python -I -m kkvim_ssss_fd_worker`` (contract
+``kkvim-ssss-fd-worker/1``), the full discrete solution omega_h of the accepted SSSS functional Pi_h (``kkvim_reference.
+r4_spectral_control``) on the grid of the run. It is a DIFFERENT discretisation from D2 (D-049.1): the record carries its
+``scheme`` ("SSSS_FULL_DISCRETE" or "CCCC_D2") and every title and detail is taken from the scheme, never mixed. SSSS keeps the
+Navier reference (continuum) as well: KK-VIM - omega_h is the finite-N error, omega_h - Navier the discretisation error.
 
 Record of this module (``d2_record``; plain dict, JSON-ready): ``state`` "pending" | "ok" | "out_of_scope" | "rejected" |
 "error" | "failed" | "cancelled" | "not_run", ``reason``, and for "ok": the echoed ``inputs``, ``method``, ``source``,
@@ -35,6 +40,8 @@ import numpy as np
 
 WORKER_MODULE = "kkvim_d2_worker"
 CONTRACT = "kkvim-d2-worker/1"
+WORKERS = {"CCCC": (WORKER_MODULE, CONTRACT), "SSSS": ("kkvim_ssss_fd_worker", "kkvim-ssss-fd-worker/1")}
+SCHEMES = {"CCCC": "CCCC_D2", "SSSS": "SSSS_FULL_DISCRETE"}
 INPUT_KEYS = ("a", "b", "t", "E", "nu", "q")
 GRID_KEYS = ("n_x", "n_y")
 TIMEOUT = 900.0  # s; the largest allowed grid takes seconds; a hung worker is terminated and reported, never waited for
@@ -48,8 +55,12 @@ STATE_TEXT = {
     FAILED: "процесс МКР D2 не дал ответа",
     CANCELLED: "МКР D2 остановлен пользователем",
     NOT_RUN: "МКР D2 не выполнялся",
+    "incompatible": "МКР D2 рассчитан для другой задачи: с этим расчётом не сравнивается",
 }
+INCOMPATIBLE = "incompatible"
 TITLE = "МКР — двумерный (D2)"
+TITLE_SSSS = "МКР — двумерный SSSS (полная дискретная задача Π_h)"
+SHORT = {"CCCC": "МКР D2", "SSSS": "МКР SSSS"}
 TIMER_TEXT = {  # the definitions shown next to every timing (the same in the GUI, report.html and the manifest)
     "kkvim_solver_s": "КК-ВИМ, вызов решателя: проверка ввода kkvim, вызов маршрута kkvim и копирование результата в "
                       "RunOutcome, внутри вычислительного процесса (time.perf_counter); без запуска процесса и импорта",
@@ -70,15 +81,36 @@ TIMING_ROLE = ("Одно исполнение каждого метода: на�
                "вычисления не шли одновременно.")
 
 
+def supports_of(item) -> str:
+    """"CCCC" or "SSSS" of a supports string, a request dict or a record (records of earlier versions are CCCC D2)."""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return item.get("supports") or (item.get("inputs") or {}).get("supports") or "CCCC"
+    return getattr(item, "supports", "CCCC")
+
+
+def title_of(item) -> str:
+    """The title of the two-dimensional finite-difference reference of this supports / record."""
+    return TITLE_SSSS if supports_of(item) == "SSSS" else TITLE
+
+
+def state_text(state, item="CCCC") -> str:
+    """STATE_TEXT with the short name of the scheme of ``item`` (``МКР D2`` for CCCC, ``МКР SSSS`` for SSSS)."""
+    text = STATE_TEXT.get(state, STATE_TEXT[FAILED])
+    return text.replace("МКР D2", SHORT.get(supports_of(item), "МКР D2"))
+
+
 def worker_input(request) -> dict:
-    """The worker request for the plate and grid of ``request`` (RunRequest, SI)."""
-    return {"contract": CONTRACT, "supports": request.supports, **{key: getattr(request, key) for key in INPUT_KEYS},
+    """The worker request for the plate and grid of ``request`` (RunRequest, SI); the contract follows the supports."""
+    _module, contract = WORKERS.get(request.supports, WORKERS["CCCC"])
+    return {"contract": contract, "supports": request.supports, **{key: getattr(request, key) for key in INPUT_KEYS},
             **{key: getattr(request, key) for key in GRID_KEYS}}
 
 
-def worker_command() -> list:
-    """The interpreter of this program with the worker module; -I: no current directory or user site on sys.path."""
-    return [sys.executable, "-I", "-m", WORKER_MODULE]
+def worker_command(supports: str = "CCCC") -> list:
+    """The interpreter of this program with the worker module of ``supports``; -I: no current directory or user site."""
+    return [sys.executable, "-I", "-m", WORKERS.get(supports, WORKERS["CCCC"])[0]]
 
 
 def parse_output(text: str, sent: dict) -> dict:
@@ -87,7 +119,7 @@ def parse_output(text: str, sent: dict) -> dict:
         data = json.loads(text)
     except ValueError as exc:
         return {"state": FAILED, "reason": f"ответ процесса D2 не прочитан: {exc}", "inputs": sent}
-    if not isinstance(data, dict) or data.get("contract") != CONTRACT:
+    if not isinstance(data, dict) or data.get("contract") != sent.get("contract", CONTRACT):
         return {"state": FAILED, "reason": "ответ процесса D2 не соответствует контракту", "inputs": sent}
     if data.get("inputs") != sent:  # the answer must be for exactly these inputs (exact equality of the binary64 values)
         return {"state": FAILED, "reason": "процесс D2 ответил для других входных данных", "inputs": sent}
@@ -111,7 +143,8 @@ class D2Job:
         self._t_answer = None
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.t0 = clock()
-        self._process = subprocess.Popen(command or worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self._process = subprocess.Popen(command or worker_command(supports_of(inputs)), stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, creationflags=flags)
         payload = json.dumps(inputs).encode("utf-8")
         # communicate() in a thread: the answer (the field) exceeds the pipe buffer, so it is read while the worker writes
@@ -163,28 +196,30 @@ class D2Job:
         return True
 
 
-def pending_record() -> dict:
-    return {"state": PENDING, "reason": STATE_TEXT[PENDING]}
+def pending_record(supports: str = "CCCC") -> dict:
+    return {"state": PENDING, "reason": state_text(PENDING, supports), "supports": supports}
 
 
-def not_run_record(reason: str) -> dict:
-    return {"state": NOT_RUN, "reason": f"{STATE_TEXT[NOT_RUN]}: {reason}"}
+def not_run_record(reason: str, supports: str = "CCCC") -> dict:
+    return {"state": NOT_RUN, "reason": f"{state_text(NOT_RUN, supports)}: {reason}", "supports": supports}
 
 
-def cancelled_record() -> dict:
-    return {"state": CANCELLED, "reason": STATE_TEXT[CANCELLED] + "; значение не получено"}
+def cancelled_record(supports: str = "CCCC") -> dict:
+    return {"state": CANCELLED, "reason": state_text(CANCELLED, supports) + "; значение не получено", "supports": supports}
 
 
 def d2_record(job_record: dict, request) -> dict:
     """The D2 record of one run (``request``) from a job record; the field is a separate read-only array."""
     state = job_record.get("state")
+    supports = request.supports
     if state != OK:
         reason = job_record.get("reason") or ""
-        return {"state": state if state in STATE_TEXT else FAILED,
-                "reason": f"{STATE_TEXT.get(state, STATE_TEXT[FAILED])}: {reason}".rstrip(": ")}
+        return {"state": state if state in STATE_TEXT else FAILED, "supports": supports,
+                "reason": f"{state_text(state, supports)}: {reason}".rstrip(": ")}
     sent = job_record["inputs"]
     if any(sent[key] != getattr(request, key) for key in (*INPUT_KEYS, *GRID_KEYS)) or sent["supports"] != request.supports:
-        return {"state": FAILED, "reason": "D2 рассчитан для других входных данных"}
+        return {"state": FAILED, "supports": supports,
+                "reason": f"{SHORT.get(supports, 'МКР D2')} рассчитан для других входных данных"}
     res = job_record["result"]
     field = np.array(res["field_m"], dtype=float)
     field.setflags(write=False)
@@ -200,7 +235,11 @@ def d2_record(job_record: dict, request) -> dict:
               "e_D2_m": res.get("e_D2_m"), "refinement_steps": res.get("refinement_steps"),
               "corrections_m": res.get("corrections_m"), "residual_max": res.get("residual_max"),
               "factor_nnz": res.get("factor_nnz"), "timing": job_record.get("timing", {}),
-              "runtime": job_record.get("runtime", {}), "versions": job_record.get("versions", {})}
+              "runtime": job_record.get("runtime", {}), "versions": job_record.get("versions", {}),
+              "supports": supports, "scheme": job_record.get("scheme", SCHEMES.get(supports, "CCCC_D2")),
+              "energy_J": res.get("energy_J"), "energy_nodal_J": res.get("energy_nodal_J"),
+              "energy_relative_difference": res.get("energy_relative_difference"),
+              "residual_max_rel": res.get("residual_max_rel"), "residual_max_abs_Pa": res.get("residual_max_abs_Pa")}
     record["field"] = field
     return record
 
@@ -212,11 +251,71 @@ def plain(record: dict | None) -> dict | None:
     return {k: v for k, v in record.items() if k != "field"}
 
 
+def compatibility_problem(record: dict | None, request) -> str:
+    """Why ``record`` is not the two-dimensional FD reference of the run ``request`` ("" if it is; external audit HIGH-02).
+
+    The record must be the scheme of the run's own supports (D2 for CCCC, the SSSS full-discrete Pi_h for SSSS; never one for
+    the other), from the worker contract of that scheme, computed for exactly the same a, b, h, E, nu, q and the same grid
+    (both are discretisations of the run's grid, D-049.1), and its own data must agree with its declared quantities: the
+    field on that grid, the centre node (n_x/2, n_y/2) with w_centre_m the field value there (metres) and beta_a = w_c D/(q a^4)
+    of the worker formula. Exact comparisons (no tolerance): every value is the one the worker returned for this input.
+    A record that did not produce values (pending, failed, ...) is checked for its supports only."""
+    if record is None:
+        return ""
+    supports = request.supports
+    if supports not in SCHEMES:
+        return f"для закрепления {supports} двумерного МКР нет"
+    own = record.get("supports") or (record.get("inputs") or {}).get("supports")
+    if own is not None and own != supports:
+        return f"эталон рассчитан для закрепления {own}, а расчёт — {supports}"
+    if record.get("state") != OK:
+        return ""
+    sent = record.get("inputs")
+    if not isinstance(sent, dict):
+        return "в записи эталона нет входных данных"
+    if sent.get("supports") != supports or record.get("supports") != supports:
+        return f"закрепление эталона {sent.get('supports')!r}, а расчёта {supports}"
+    if sent.get("contract") != WORKERS[supports][1]:
+        return f"контракт эталона {sent.get('contract')!r}, ожидался {WORKERS[supports][1]}"
+    if record.get("scheme") != SCHEMES[supports]:
+        return f"схема эталона {record.get('scheme')!r}, для {supports} — {SCHEMES[supports]}"
+    wrong = [key for key in (*INPUT_KEYS, *GRID_KEYS) if sent.get(key) != getattr(request, key)]
+    if wrong:
+        return "эталон рассчитан для других входных данных или сетки (" + ", ".join(
+            f"{key}: эталон {sent.get(key)!r}, расчёт {getattr(request, key)!r}" for key in wrong) + ")"
+    field = record.get("field")
+    shape = (request.n_x + 1, request.n_y + 1)
+    if field is not None and np.shape(field) != shape:
+        return f"поле эталона {np.shape(field)}, сетка расчёта {shape} узлов"
+    w_c, centre = record.get("w_centre_m"), record.get("centre")
+    if w_c is not None:
+        if not isinstance(centre, dict) or (centre.get("i"), centre.get("j")) != (request.n_x // 2, request.n_y // 2):
+            return f"узел центра эталона {centre!r} не совпадает с узлом (n_x/2, n_y/2) сетки расчёта"
+        if field is not None and float(field[centre["i"], centre["j"]]) != w_c:
+            return "w в центре эталона не равен значению его поля в узле центра"
+        D = record.get("D")
+        if record.get("beta_a") != w_c * D / (request.q * request.a ** 4):
+            return "β_a эталона не равен w_c·D/(q·a⁴) по его же w_c и D"
+    return ""
+
+
+def checked(record: dict | None, request) -> dict | None:
+    """``record`` if it is the FD reference of ``request`` (``compatibility_problem``), otherwise a record without values
+    (state "incompatible") that states the reason: an incompatible reference is never compared."""
+    problem = compatibility_problem(record, request)
+    if not problem:
+        return record
+    return {"state": INCOMPATIBLE, "supports": request.supports,
+            "reason": f"{state_text(INCOMPATIBLE, request.supports)} — {problem}"}
+
+
 def field_difference(record: dict, outcome) -> dict | None:
     """max |w_KK-VIM − w_D2| over the nodes of the common grid (signed value at that node), or None.
 
     Only for an outcome whose field is a result (never a diagnostic field) on exactly the grid of the D2 record."""
     if record is None or record.get("state") != OK or outcome is None or not outcome.has_field or outcome.diagnostic_only:
+        return None
+    if compatibility_problem(record, outcome.request):
         return None
     w = np.asarray(outcome.w)
     if w.shape != record["field"].shape:
@@ -228,3 +327,22 @@ def field_difference(record: dict, outcome) -> dict | None:
     value = float(diff[i, j])
     return {"i": i, "j": j, "x": float(outcome.x[i]), "y": float(outcome.y[j]), "delta_w_m": value,
             "relative_to_max_abs_d2": value / scale if scale and math.isfinite(scale) else None}
+
+
+def detail_rows(record: dict) -> list:
+    """(label, value) rows of the scheme of ``record`` that are not common to both schemes (tab, report, log)."""
+    p = record.get("problem") or {}
+    if supports_of(record) == "SSSS":
+        return [("Схема", "полная дискретная задача Π_h SSSS (R4_NUMERICAL_SPEC 2.1) в базисе дискретного синус-"
+                          f"преобразования; сетка {p.get('nx')}×{p.get('ny')}, {p.get('unknowns')} неизвестных"),
+                ("Энергия Π_h(ω_h)", f"{record.get('energy_J')!r} J (спектральная формула); узловая сборка "
+                                     f"{record.get('energy_nodal_J')!r} J, относительная разность "
+                                     f"{record.get('energy_relative_difference')!r}"),
+                ("Невязка D·Δ_h²w − q", f"max {record.get('residual_max_abs_Pa')!r} Pa; относительно масштаба округления "
+                                        f"{record.get('residual_max_rel')!r} (проверка решения дискретных уравнений, "
+                                        "не сеточной ошибки)")]
+    return [("Схема", f"13-точечная схема CCCC с чётными фиктивными узлами; сетка {p.get('nx')}×{p.get('ny')}, "
+                      f"{p.get('unknowns')} неизвестных; упорядочение {p.get('ordering')}; ненулевых в LU {record.get('factor_nnz')}"),
+            ("Собственная оценка ошибки e_D2", f"{record.get('e_D2_m')!r} m (последняя поправка уточнения)"),
+            ("Уточнение", f"{record.get('refinement_steps')} шагов; поправки, m: "
+                          f"{', '.join(repr(v) for v in record.get('corrections_m') or [])}")]

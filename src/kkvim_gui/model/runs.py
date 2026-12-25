@@ -41,7 +41,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from kkvim_gui import placeholders
-from kkvim_gui.backend import d2_job, export, navier_job
+from kkvim_gui.backend import d2_job, export, fem_job, navier_job
 from kkvim_gui.backend.kkvim_adapter import (
     RESEARCH_MARK,
     ROUTES,
@@ -153,14 +153,16 @@ class RunRecord:
         if self.is_demo:
             return f"N = {st.N} · {grid} · демонстрация"
         route = st.route
+        fd_ssss = " · + МКР SSSS" if self.d2_requested and st.supports == "SSSS" else ""
         if route == ROUTE_R3:
-            return f"N = 1 · R3 · {grid}" + (" · строгий режим" if st.strict else "")
+            return f"N = 1 · R3 · {grid}" + (" · строгий режим" if st.strict else "") + fd_ssss
         if route == ROUTE_R4:
-            return f"N = {st.N} · R4 {st.r4_mode}, {st.transform} · {grid}"
+            return f"N = {st.N} · R4 {st.r4_mode}, {st.transform} · {grid}{fd_ssss}"
         if st.supports == "CCCC":
             d2 = " · + МКР D2" if self.d2_requested else ""
             return f"CCCC · N = {st.N} · s = {st.cccc_half_steps} · исследование · {grid}{d2}"
-        return f"SSSS · N = {st.N} · исследование, s = {st.texts['half_steps'].strip()} · {grid}"
+        fd = " · + МКР SSSS" if self.d2_requested else ""
+        return f"SSSS · N = {st.N} · исследование, s = {st.texts['half_steps'].strip()} · {grid}{fd}"
 
     def log(self, level, text, important=False):
         entry = (datetime.now().strftime("%H:%M:%S"), level, text)
@@ -194,11 +196,22 @@ class SeriesRecord:
     run_ids: list = field(default_factory=list)   # runs started so far (point k -> run_ids[k])
     status: str = "running"            # "running" | "finished" | "cancelled"
     navier: dict | None = None         # job record of the Navier reference of all loads (SSSS), or None
+    kind: str = "load"                 # "load": one N, several q; "approximations": several VIM-N (one or several q)
+    snapshots: tuple = ()              # approximations: the SetupState of every point (its own N and route choices)
+    fem: dict = field(default_factory=dict)  # approximations with the live FEM: q -> FEM record (fem_job.fem_record)
+    stage: str = ""                   # "fem" while the live FEM of a comparison runs (after every KK-VIM run ended)
     _job: object = None
+    _fem_job: object = None
+    _fem_queue: list = field(default_factory=list)
 
     @property
     def loads(self):
-        return tuple(r.q for r in self.requests)
+        """The loads in the order entered, each once (a comparison has one request per approximation and load)."""
+        return tuple(dict.fromkeys(r.q for r in self.requests))
+
+    @property
+    def approximations(self):
+        return tuple(sorted({r.N for r in self.requests})) if self.kind == "approximations" else ()
 
     @property
     def active(self):
@@ -214,7 +227,7 @@ class RunManager(QObject):
     seriesChanged = Signal(int)
 
     def __init__(self, clock=time.monotonic, process_factory=SolverProcess, protocol_dir=None, parent=None,
-                 navier_factory=navier_job.NavierJob, d2_factory=d2_job.D2Job):
+                 navier_factory=navier_job.NavierJob, d2_factory=d2_job.D2Job, fem_factory=fem_job.FEMJob):
         """navier_factory(inputs) -> job with poll()/terminate() (``backend.navier_job.NavierJob``); None: no reference.
         d2_factory(inputs) -> job with poll()/terminate() (``backend.d2_job.D2Job``); None: D2 is not available."""
         super().__init__(parent)
@@ -222,6 +235,7 @@ class RunManager(QObject):
         self.process_factory = process_factory
         self.navier_factory = navier_factory
         self.d2_factory = d2_factory
+        self.fem_factory = fem_factory  # fem_factory(inputs) -> job (backend.fem_job.FEMJob); None: no live FEM
         self.protocol_dir = Path(protocol_dir) if protocol_dir else None
         self.runs = []
         self.series = []
@@ -270,7 +284,9 @@ class RunManager(QObject):
         if problems:
             raise AdapterInputError("; ".join(problems))
         run = self._new_run(snapshot, "КК-ВИМ", ORIGIN_SOLVER, "Расчёт в отдельном процессе", request=request)
-        run.d2_requested = request.supports == "CCCC" and bool(getattr(snapshot, "with_d2", False))
+        # CCCC: D2; SSSS: the full discrete solution of Pi_h (kkvim_ssss_fd_worker) - two schemes, never mixed
+        run.d2_requested = request.supports in ("CCCC", "SSSS") and bool(
+            getattr(snapshot, "d2", request.supports == "CCCC" and getattr(snapshot, "with_d2", False)))
         if series is not None:
             run.series_id = series.series_id
             run.navier = self._series_point(series, request)
@@ -286,7 +302,7 @@ class RunManager(QObject):
         run.log("ИНФО", f"Расчёт запущен: {route['title']}; KK-VIM {solver}, {request.supports}, N = {request.N}, "
                         f"сетка {request.n_x}×{request.n_y}", important=True)
         if run.d2_requested:
-            run.log("ИНФО", f"Выбран независимый расчёт «{d2_job.TITLE}»: после КК-ВИМ, в отдельном процессе, для тех же "
+            run.log("ИНФО", f"Выбран независимый расчёт «{d2_job.title_of(request.supports)}»: после КК-ВИМ, в отдельном процессе, для тех же "
                             "a, b, h, E, ν, q и той же сетки; поле КК-ВИМ ему не передаётся", important=True)
         if request.route == ROUTE_R4:
             run.log("ПРЕДУПРЕЖДЕНИЕ", "R4: все результаты PROVISIONAL / NOT_QUALIFIED (D-047, D-048)", important=True)
@@ -294,8 +310,9 @@ class RunManager(QObject):
             run.log("ПРЕДУПРЕЖДЕНИЕ", f"Только исследование: все результаты {RESEARCH_MARK}", important=True)
         if series is not None:
             series.run_ids.append(run.run_id)  # before runAdded: the dispatcher shows the point of its series
-            run.log("ИНФО", f"Серия нагрузок {series.series_id}: точка {len(series.run_ids)} из {len(series.requests)}, "
-                            f"q = {request.q!r} Pa", important=True)
+            what = "Сравнение приближений" if series.kind == "approximations" else "Серия нагрузок"
+            run.log("ИНФО", f"{what} {series.series_id}: точка {len(series.run_ids)} из {len(series.requests)}, "
+                            f"VIM-{request.N}, q = {request.q!r} Pa", important=True)
         run.log("ЭТАП", run.stage)
         run._process = self.process_factory(request)
         return self._register(run)
@@ -359,6 +376,50 @@ class RunManager(QObject):
         self._start_point(series)
         return series
 
+    def start_comparison(self, snapshot, items):
+        """Start a comparison of approximations VIM-N (GUI-VIM-N16-COMPARISON-01): ``items`` — (snapshot, RunRequest) of
+        every (load, N), each run as an ordinary run of its own route with its actual N; every request is checked first."""
+        from kkvim_gui.model.approximations import COMPARISON_MAX
+
+        items = tuple(items)
+        if not 1 <= len(items) <= COMPARISON_MAX:
+            raise AdapterInputError(f"сравнение приближений: от 1 до {COMPARISON_MAX} расчётов (выбрано {len(items)})")
+        if self.active is not None:
+            raise RuntimeError("a run is already active")
+        problems = []
+        for snap, request in items:
+            if request is None:
+                problems.append(f"VIM-{snap.N}: запрос не построен (ошибка формы)")
+                continue
+            problems += [f"VIM-{request.N}, q = {request.q!r} Pa: {p}" for p in check_request(request)]
+        if problems:
+            raise AdapterInputError("; ".join(problems))
+        requests = tuple(r for _, r in items)
+        series = SeriesRecord(series_id=len(self.series) + 1, started=datetime.now(), snapshot=snapshot, requests=requests,
+                              kind="approximations", snapshots=tuple(s for s, _ in items))
+        self.series.append(series)
+        if requests[0].supports == "SSSS":
+            series._job = self._start_navier(requests[0], list(series.loads),
+                                             lambda manager, record, s=series: manager._set_series_navier(s, record))
+        self._start_point(series)
+        return series
+
+    def _reused_d2(self, run):
+        """A comparison: the two-dimensional FD record (D2 for CCCC, Pi_h for SSSS) of an earlier run of the same comparison
+        at the same q (it depends only on a, b, h, E, ν, q, the grid and the supports, which are one per comparison, never on
+        N), or None. Only an answered record is reused, with the run it came from."""
+        series = self.get_series(run.series_id)
+        if series is None or series.kind != "approximations":
+            return None
+        for run_id in series.run_ids:
+            other = self.get(run_id)
+            if other is None or other is run or other.request is None or other.d2 is None:
+                continue
+            same = all(getattr(other.request, key) == getattr(run.request, key) for key in ("a", "b", "t", "E", "nu", "q", "n_x", "n_y"))
+            if same and other.d2.get("state") == d2_job.OK:
+                return {**other.d2, "reused_from_run": other.d2.get("reused_from_run", other.run_id)}
+        return None
+
     def _series_point(self, series, request):
         if series.navier is None:
             return None
@@ -375,8 +436,10 @@ class RunManager(QObject):
         self.seriesChanged.emit(series.series_id)
 
     def _start_point(self, series):
-        request = series.requests[len(series.run_ids)]
-        run = self.start(series.snapshot, request, series=series)
+        k = len(series.run_ids)
+        request = series.requests[k]
+        snapshot = series.snapshots[k] if series.snapshots else series.snapshot
+        run = self.start(snapshot, request, series=series)
         self.seriesChanged.emit(series.series_id)
         return run
 
@@ -387,9 +450,61 @@ class RunManager(QObject):
             return
         if len(series.run_ids) < len(series.requests):
             self._start_point(series)
+        elif series.kind == "approximations" and getattr(series.snapshot, "cmp_fem", False) and self.fem_factory is not None:
+            self._start_series_fem(series)
         else:
             series.status = "finished"
             self.seriesChanged.emit(series.series_id)
+
+    # Live FEM of a comparison (GUI-VIM-N16-COMPARISON-01, FEM extension) ----------------------------------------------
+
+    def _start_series_fem(self, series):
+        """After the last KK-VIM run of a comparison: one FEM job per load, one after another (never concurrently with a
+        KK-VIM run, so the timers do not overlap). The series stays "running" until the last FEM answer."""
+        m = series.snapshot.cmp_fem_mesh
+        first = series.requests[0]
+        series._fem_queue = [fem_job.request_input(next(r for r in series.requests if r.q == q), m, m) for q in series.loads]
+        series.fem = {q: fem_job.not_run_record("ожидает очереди") | {"inputs": fem_job.request_input(first, m, m) | {"q": float(q)}}
+                      for q in series.loads}
+        series.stage = "fem"
+        self._next_series_fem(series)
+
+    def _next_series_fem(self, series):
+        if not series._fem_queue:
+            series._fem_job, series.stage = None, ""
+            if series.active:
+                series.status = "finished"
+            self.seriesChanged.emit(series.series_id)
+            return
+        inputs = series._fem_queue.pop(0)
+        series.fem[inputs["q"]] = fem_job.pending_record(inputs)
+        try:
+            job = self.fem_factory(inputs)
+        except OSError as exc:
+            series.fem[inputs["q"]] = {"state": fem_job.FAILED, "reason": f"процесс МКЭ не запущен: {exc}", "inputs": inputs}
+            self._next_series_fem(series)
+            return
+        series._fem_job = job
+        self._navier_jobs.append((job, lambda manager, record, s=series, i=inputs: manager._series_fem_done(s, i, record)))
+        self._timer.start()
+        self.seriesChanged.emit(series.series_id)
+
+    def _series_fem_done(self, series, inputs, record):
+        rec = fem_job.fem_record(record)
+        series.fem[inputs["q"]] = rec
+        series._fem_job = None
+        self._next_series_fem(series)
+
+    def _stop_series_fem(self, series):
+        """«Стоп» during the live FEM: the running FEM process is terminated, the queued loads are not computed."""
+        job = series._fem_job
+        if job is not None:
+            job.terminate()
+            self._navier_jobs = [(j, c) for j, c in self._navier_jobs if j is not job]
+            series.fem[job.inputs["q"]] = fem_job.cancelled_record(job.inputs)
+        for inputs in series._fem_queue:
+            series.fem[inputs["q"]] = fem_job.not_run_record("сравнение остановлено пользователем") | {"inputs": inputs}
+        series._fem_queue, series._fem_job, series.stage = [], None, ""
 
     def get_series(self, series_id):
         return next((s for s in self.series if s.series_id == series_id), None)
@@ -400,6 +515,8 @@ class RunManager(QObject):
         if series is None or not series.active:
             return
         series.status = "cancelled"
+        if series.stage == "fem":
+            self._stop_series_fem(series)
         active = self.active
         if active is not None and active.series_id == series_id:
             self.stop(active.run_id)
@@ -430,8 +547,17 @@ class RunManager(QObject):
         run.timing = {"kkvim_import_s": timing.get("import_s"), "kkvim_solver_s": timing.get("solver_s"),
                       "kkvim_wall_s": None if started is None or received is None else received - started}
         self._log_outcome(run, outcome)
+        reused = self._reused_d2(run) if run.d2_requested else None
+        if reused is not None:
+            run.d2 = reused
+            short = d2_job.SHORT.get(run.request.supports, "МКР D2")
+            run.log("ИНФО", f"«{d2_job.title_of(run.request.supports)}»: использован результат расчёта № {reused['reused_from_run']} "
+                            f"этого сравнения — те же a, b, h, E, ν, q и сетка ({short} от N не зависит); {short} заново не "
+                            "запускался", important=True)
+            self._complete(run)
+            return
         if run.d2_requested and self._start_d2(run):
-            self._stage(run, f"Независимый расчёт «{d2_job.TITLE}» в отдельном процессе")
+            self._stage(run, f"Независимый расчёт «{d2_job.title_of(run.request.supports)}» в отдельном процессе")
             return
         self._complete(run)
 
@@ -464,19 +590,21 @@ class RunManager(QObject):
 
     def _start_d2(self, run):
         """Start the D2 process of ``run``; True if it runs (its record is "pending" until it answers)."""
+        supports = run.request.supports
         if self.d2_factory is None:
-            run.d2 = d2_job.not_run_record("процесс D2 недоступен в этой конфигурации")
+            run.d2 = d2_job.not_run_record("процесс двумерного МКР недоступен в этой конфигурации", supports)
             run.log("ПРЕДУПРЕЖДЕНИЕ", run.d2["reason"], important=True)
             return False
-        run.d2 = d2_job.pending_record()
+        run.d2 = d2_job.pending_record(supports)
         try:
             run._d2_job = self.d2_factory(d2_job.worker_input(run.request))
         except OSError as exc:
-            run.d2 = {"state": d2_job.FAILED, "reason": f"{d2_job.STATE_TEXT[d2_job.FAILED]}: процесс не запущен: {exc}"}
+            run.d2 = {"state": d2_job.FAILED, "supports": supports,
+                      "reason": f"{d2_job.state_text(d2_job.FAILED, supports)}: процесс не запущен: {exc}"}
             run.log("ПРЕДУПРЕЖДЕНИЕ", run.d2["reason"], important=True)
             return False
-        run.log("ИНФО", f"«{d2_job.TITLE}» запущен в отдельном процессе (вход: a, b, h, E, ν, q, n_x, n_y; без поля КК-ВИМ)",
-                important=True)
+        run.log("ИНФО", f"«{d2_job.title_of(supports)}» запущен в отдельном процессе (вход: a, b, h, E, ν, q, n_x, n_y; без поля "
+                        "КК-ВИМ)", important=True)
         return True
 
     def _poll_d2(self, run):
@@ -490,10 +618,12 @@ class RunManager(QObject):
             centre = ("нет узла в центре" if d2["w_centre_m"] is None else
                       f"w в центре = {d2['w_centre_m']!r} m, β_a = {d2['beta_a']!r}")
             timing = d2["timing"]
-            run.log("ИНФО", f"{d2_job.TITLE}: {centre}; e_D2 = {d2['e_D2_m']!r} m; вызов solve "
-                            f"{timing.get('solve_s', 0.0):.3f} с, процесс D2 {timing.get('wall_s', 0.0):.3f} с", important=True)
+            own = (f"невязка {d2['residual_max_rel']!r} масштаба округления, Π_h = {d2['energy_J']!r} J"
+                   if d2_job.supports_of(d2) == "SSSS" else f"e_D2 = {d2['e_D2_m']!r} m")
+            run.log("ИНФО", f"{d2_job.title_of(d2)}: {centre}; {own}; решение "
+                            f"{timing.get('solve_s', 0.0):.3f} с, процесс {timing.get('wall_s', 0.0):.3f} с", important=True)
         else:
-            run.log("ПРЕДУПРЕЖДЕНИЕ", f"{d2_job.TITLE} не получен: {d2['reason']}", important=True)
+            run.log("ПРЕДУПРЕЖДЕНИЕ", f"{d2_job.title_of(run.request.supports)} не получен: {d2['reason']}", important=True)
         self._complete(run)
 
     def _save_protocol(self, run):
@@ -574,7 +704,7 @@ class RunManager(QObject):
         run.stop_criterion = "error"
         run.log("ОШИБКА", message, important=True)
         if run.d2_requested and run.d2 is None:
-            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ завершился ошибкой до запуска D2")
+            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ завершился ошибкой до запуска двумерного МКР", run.request.supports)
         self._advance_series(run)
 
     def stop(self, run_id):
@@ -585,8 +715,8 @@ class RunManager(QObject):
         if run._d2_job is not None:  # KK-VIM has answered, D2 runs: stop D2 only; the KK-VIM result is kept
             run._d2_job.terminate()
             run._d2_job = None
-            run.d2 = d2_job.cancelled_record()
-            run.log("ПРЕДУПРЕЖДЕНИЕ", f"«{d2_job.TITLE}» остановлен пользователем; процесс D2 завершён; результат КК-ВИМ "
+            run.d2 = d2_job.cancelled_record(run.request.supports)
+            run.log("ПРЕДУПРЕЖДЕНИЕ", f"«{d2_job.title_of(run.request.supports)}» остановлен пользователем; процесс {'МКР SSSS' if run.request.supports == 'SSSS' else 'D2'} завершён; результат КК-ВИМ "
                                       "сохранён", important=True)
             if series is not None and series.active:  # «Стоп» of a point cancels the rest of its series
                 series.status = "cancelled"
@@ -600,7 +730,7 @@ class RunManager(QObject):
             series.status = "cancelled"
             self.seriesChanged.emit(series.series_id)
         if run.d2_requested and run.d2 is None:
-            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ остановлен пользователем")
+            run.d2 = d2_job.not_run_record("расчёт КК-ВИМ остановлен пользователем", run.request.supports)
         self._end(run, "stopped", "Остановлен пользователем")
         run.log("ПРЕДУПРЕЖДЕНИЕ",
                 f"Остановлен пользователем через {format_duration(run._elapsed_final)}; "
@@ -635,3 +765,5 @@ class RunManager(QObject):
         for job, _ in self._navier_jobs:
             job.terminate()
         self._navier_jobs.clear()
+        for series in self.series:
+            series._fem_job, series._fem_queue = None, []

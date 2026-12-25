@@ -1,5 +1,14 @@
 """Task setup: all parameters on one page in compact blocks (GUI_DESIGN.md, 5.2).
 
+KK-VIM-GUI-USER-WORKFLOW-01: the calculation model is chosen here («Модель расчёта», ``setup_state.MODELS``), not on the start page.
+Kirchhoff–Love keeps the blocks below; Uflyand–Mindlin, Reddy (R8/R9), R11, R10 and R12 show their own existing input-and-run
+panels on the same page (``panel_provider``, given by the application), with their own solvers, domains and statuses — no common
+formulation is introduced. «Методы расчёта и сравнение» gathers what is computed: KK-VIM (VIM-N, or a comparison of several VIM-N),
+МКР (D2 for CCCC, the full discrete Π_h for SSSS), the live МКЭ (Morley) for a single load or a series (run as a comparison of the
+chosen VIM-N) and the analytical Navier reference (SSSS, automatic). SSSS N = 2–3 has one explicit mode choice: one half-step
+(normative D-047), research up to field stabilization, research with a fixed number of half-steps; the number of half-steps is
+asked for only where it is used.
+
 The composition follows what the solvers implement (``backend.kkvim_adapter.CAPABILITIES``, ``request.route_of``):
 Kirchhoff–Love, uniform load; SSSS — N = 1 (R3), N = 2–3 (R4, D-047), N = 4–6 research only (D-056.7);
 CCCC — research only, N = 1 (D-061), N = 2–3 (D-063, D-065), N = 4–6 (D-067, D-068). The method block shows only
@@ -41,6 +50,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -48,17 +58,18 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSpinBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from kkvim_gui.backend.kkvim_adapter import CAPABILITIES, DENSE_N_MAX, N_AVAILABLE, R4_FIXED, RESEARCH_MARK
-from kkvim_gui.backend.request import R4_NORMATIVE, R4_RESEARCH_MODES, R4_RESEARCH_STOP, TRANSFORMS
+from kkvim_gui.backend.request import CCCC_HALF_STEPS, R4_MODES, R4_NORMATIVE, R4_RESEARCH_FIXED, R4_RESEARCH_STOP, TRANSFORMS
 from kkvim_gui.main_window.plate_scheme import PlateScheme
 from kkvim_gui.model.setup_model import SetupModel
-from kkvim_gui.model.setup_state import (DISPLAY_ALL, DISPLAY_KEYS, DISPLAY_TITLES, FIELDS, N_VALUES, R4_MODE_TEXT,
-                                         RESEARCH_RULE_TEXT, SERIES_MAX, SERIES_MIN, cccc_half_steps_of, display_options,
+from kkvim_gui.model.setup_state import (CMP_FEM_MESH_RANGE, DISPLAY_ALL, DISPLAY_KEYS, DISPLAY_TITLES, FIELDS, N_VALUES, R4_MODE_TEXT,
+                                         SERIES_MAX, SERIES_MIN, cccc_half_steps_of, display_options,
                                          generate_series, parse_series, scope_of, series_preview, series_texts,
                                          validate_field)
 from kkvim_gui.session import Session
@@ -99,24 +110,46 @@ SERIES_HINT = ("Список значений q через «;» или проб
 SERIES_BUTTON = "Задать серию: начало, конец, шаг…"
 GRID_NOTE = ("nₓ и nᵧ — число интервалов сетки, а не узлов: узлов (nₓ + 1) × (nᵧ + 1){nodes}. Допустимые сетки маршрута "
              "проверяет решатель KK-VIM по решениям проекта; форма своих ограничений не вводит.")
-FEM_NOTE = "МКЭ в программе не рассчитывается: в сравнении показываются только сохранённые значения прежних проверок."
+METHODS_TITLE = "Методы расчёта и сравнение"
+KKVIM_SINGLE = "КК-ВИМ: VIM-{N} (N — в блоке «Расчётная модель и метод»)"
+FDM_TEXT = {"CCCC": "МКР — двумерный (D2), та же сетка", "SSSS": "МКР — полная дискретная задача Π_h, та же сетка"}
+FEM_TEXT = "МКЭ — элемент Морли (scikit-fem), своя сетка"
+FEM_TOOLTIP = ("Независимый МКЭ (D-015, D-076) в отдельном процессе после КК-ВИМ, при каждой нагрузке. Для одной нагрузки и серии "
+               "выполняется как сравнение выбранного VIM-N с МКЭ (окно «Сравнение»); сам расчёт КК-ВИМ — обычный, своим маршрутом")
+ANALYTIC_TEXT = {"SSSS": "Навье (аналитическое решение SSSS) — рассчитывается автоматически",
+                 "CCCC": "Аналитического решения для CCCC нет: показываются сохранённые эталоны (архив)"}
+FEM_WINDOW_TEXT = "Только МКЭ: сходимость по сетке…"
+MODEL_TITLE = "Модель расчёта"
+MODEL_PANEL_NOTE = "Ввод, запуск и ход расчёта модели — ниже; результаты открываются в окне анализа модели."
+R4_MODE_LABEL = "Режим SSSS, N = 2–3"
+R4_MODE_CHOICE = {  # the three modes of N = 2-3: the research continuation only by this explicit choice (D-048.5)
+    R4_NORMATIVE: "Один полушаг (D-047)",
+    R4_RESEARCH_STOP: "Исследование до стабилизации",
+    R4_RESEARCH_FIXED: "Исследование: ровно s полушагов",
+}
+R4_EFFECTIVE = {
+    R4_NORMATIVE: "Выполняется ровно s = 1; число полушагов не используется.",
+    R4_RESEARCH_STOP: "Не более указанного числа; расчёт может остановиться раньше по стабилизации поля.",
+    R4_RESEARCH_FIXED: "Ровно указанное число полушагов; стабилизация только регистрируется.",
+}
 DIAGNOSTIC_NOTE = "Диагностические значения (запрошенный расчёт не выполнен) не являются принятым научным результатом."
 CCCC_TOOLTIP = ("CCCC — исследовательские режимы: N = 1 (D-061), N = 2–3 (D-063, D-065), N = 4–6 (D-067, D-068). "
                 "Результат никогда не квалифицирован")
 CCCC_PREVIEW_TEXT = "CCCC — недоступно в этой версии"
 D2_TEXT = "МКР — двумерный (D2): рассчитать для тех же входных данных"
+D2_TEXT_SSSS = "МКР — двумерный SSSS (полная дискретная задача Π_h): рассчитать для тех же входных данных"
+D2_TOOLTIP_SSSS = ("Точное решение той же дискретной задачи SSSS, что решает КК-ВИМ (функционал Π_h, R4_NUMERICAL_SPEC 2.1), в "
+                   "отдельном процессе после КК-ВИМ, для тех же a, b, h, E, ν, q и той же сетки; в серии — при каждом q. "
+                   "КК-ВИМ − МКР SSSS — ошибка приближения конечного N; МКР SSSS − Навье — сеточная погрешность. Это не схема "
+                   "D2 (CCCC) и не повышает научный статус КК-ВИМ")
 D2_TOOLTIP = ("Независимая реализация той же дискретной задачи CCCC (13-точечная схема, D-049.1, D-049.8) в отдельном "
               "процессе после КК-ВИМ, для тех же a, b, h, E, ν, q и той же сетки; в серии — при каждом q. Совпадение с D2 "
               "не проверяет сеточную погрешность и не повышает научный статус КК-ВИМ")
 INDEPENDENT_TITLE = "Независимый расчёт для сравнения"
-SSSS_INDEPENDENT = ("SSSS: эталон Навье рассчитывается автоматически для тех же входных данных. МКР D2 — схема "
-                    "жёсткой заделки; для SSSS не применяется.")
+SSSS_INDEPENDENT = ("SSSS: эталон Навье рассчитывается автоматически для тех же входных данных (континуальное решение). МКР D2 "
+                    "— схема жёсткой заделки, для SSSS не применяется; флажок выше для SSSS считает полную дискретную задачу Π_h "
+                    "SSSS (по умолчанию выключен).")
 N_TEXT = {n: str(n) for n in N_VALUES}  # the list shows N only; the status of the route is a separate line
-THEORIES = (
-    ("Кирхгоф–Ляв", True),
-    ("Тимошенко — планируется", False),
-    ("Редди — планируется", False),
-)
 STATUS_OK = "✓  Ввод проверен. Перед запуском решатель KK-VIM проверит отношение сторон, ν и сетку."
 STATUS_OK_DEMO = "✓  Формальная проверка ввода пройдена. Демонстрационный режим: решатель не вызывается (TEST DATA)."
 R3_NOTE = (
@@ -133,7 +166,7 @@ R4_NOTE = (
 )
 PREVIEW_NOTE = (
     "Функциональная предварительная версия: доступна только модель Кирхгофа–Лява, SSSS, равномерная нагрузка, "
-    "N = 1 — принятый решатель R3 (D-043). N = 2–6, CCCC, теории Тимошенко и Редди показаны как недоступные."
+    "N = 1 — принятый решатель R3 (D-043). N = 2–6 и CCCC показаны как недоступные."
 )
 PREVIEW_N_TOOLTIP = ("N — число членов разделённого представления (D-003). В этой версии доступно только N = 1 "
                      "(R3, ACCEPTED); N = 2–6 и CCCC — в полной версии, все они не квалифицированы")
@@ -145,19 +178,33 @@ R46_NOTE = (
 CCCC_NOTE = (
     f"CCCC — только исследование: {RESEARCH_MARK}. N = 1 — фиксированные полушаги s = 1…8 (D-061); N = 2–3 и 4–6 — "
     f"полушаг s = 1, полушаг s = 2 только при n_x, n_y ≤ {CAPABILITIES['cccc_s2_grid_max']} после сертификатов RN-5 и RT-7 "
-    "этого расчёта (D-065, D-068). Проверки выполняет решатель: при отказе сертификата — защитная остановка, поле s = 1 "
-    "сохраняется только как диагностика. s ≥ 3 не исполняется. По умолчанию — s = 1.")
+    "этого расчёта (D-065, D-068), полушаги s = 3…32 — только по сертификату точной последовательности этого расчёта (D-075). "
+    "Проверки выполняет решатель: при отказе — защитная остановка или отказ исполнения сертификата, поле последнего "
+    "завершённого полушага сохраняется только как диагностика. По умолчанию — s = 1.")
+CERT_TITLE = "Сертификат D-075 (s ≥ 3; инженерные параметры D-075.2)"
+CERT_NOTE = ("Сертификат точной последовательности вычисляет решатель для каждого расчёта с s ≥ 3: привязка, E-1 и E-2 до каждого QR, "
+             "E-3 после него, конечный полушаг сертифицируется. P и пределы фиксируются до запуска и записываются в результат; "
+             "по умолчанию — значения производственного решателя. Повтор с другими значениями — новый расчёт. Отказ сертификата "
+             "не доказывает потерю ранга; RESEARCH_ONLY / PROVISIONAL / NOT_QUALIFIED.")
 SSSS_RESEARCH_TEXT = "Исследовательский режим N = 4–6 (RESEARCH_ONLY, D-056.7)"
 CCCC_STEPS_TEXT = "Полушагов (ровно)"
 RESEARCH_TEXT = "Исследовательское продолжение через QR (D-048.5)"
 RESEARCH_TOOLTIP = (
-    "Выключено — нормативный режим D-047: research_mode=False, после s = 1 — NOT_QUALIFIED.\n"
-    "Включено — research_mode=True: политика остановки D-048.3; результат PROVISIONAL / NOT_QUALIFIED; "
-    "PROVISIONAL_FIELD_STABILIZED — стабилизация поля конечной задачи, не доказанная сходимость (D-048.4).\n"
-    "Выбор сбрасывается при смене N."
+    "Один полушаг — нормативный режим D-047: research_mode=False, после s = 1 — NOT_QUALIFIED.\n"
+    "Исследование — research_mode=True, продолжение через QR (D-048.5): политика остановки D-048.3 или заданное число полушагов; "
+    "результат PROVISIONAL / NOT_QUALIFIED; PROVISIONAL_FIELD_STABILIZED — стабилизация поля конечной задачи, не сходимость (D-048.4).\n"
+    "Выбор сбрасывается при смене N или закрепления."
 )
+
+
+def r46_domain_text():
+    """The studied domain of SSSS N = 4-6 (D-056.7), as kkvim.research_ssss states it (through the adapter)."""
+    ratios = ", ".join(r.replace("/", "⁄") for r in CAPABILITIES["ssss_research_ratios"])
+    grids = ", ".join(map(str, CAPABILITIES["ssss_research_family_i"]))
+    return (f"Область исследования: b/a ∈ {{{ratios}}}; nₓ = nᵧ из {grids} или шесть сеток семейства II; полушагов ≤ "
+            f"{CAPABILITIES['ssss_research_s_max']}. Вне её решатель отказывает без расчёта.")
 TRANSFORM_LABEL = "Преобразование DST"
-N_LABEL = "Число членов N"
+N_LABEL = "Число членов N (приближение VIM-N)"
 LOCK_BANNER = (
     "Выполняется расчёт. Изменение параметров временно заблокировано. "
     "Просмотр и копирование доступны"
@@ -174,8 +221,14 @@ MEDIUM_MIN = 760
 RESULTS_TITLE = "Результаты и сравнение"
 RESULTS_NOTE = ("Какие кривые показать в окне анализа после расчёта. Это только показ: флажки не запускают и не отменяют "
                 "расчёты (КК-ВИМ, Навье, D2), не меняют статус и не включают исследовательский режим.")
-RESULTS_AFTER = ("После расчёта во вкладках «Циклы VIM-1–3» и «Нагрузка — прогиб» видно, что фактически рассчитано и "
+RESULTS_AFTER = ("После расчёта во вкладках «Циклы 1–3» и «Нагрузка — прогиб» видно, что фактически рассчитано и "
                  "сохранено, а чего нет — с причиной; видимость кривых там можно менять без пересчёта.")
+APPROX_TITLE = "Приближения VIM-N и их сравнение"
+APPROX_NOTE = ("VIM-N — приближение с N членами разделённого представления w = Σ Xᵢ(x)Yᵢ(y) (D-003; P81, с. 367, опр. 1–2); "
+               "s — выполненные полушаги, k = ⌊s/2⌋ — завершённые циклы (D-030). «Цикл 1–3» — состояния одного расчёта после "
+               "k = 1, 2, 3 полных циклов, не приближения VIM-2 и VIM-3. При сравнении каждое выбранное VIM-N рассчитывается "
+               "отдельно своим маршрутом с его действительным N; бюджеты полушагов маршрутов задаются здесь явно.")
+APPROX_COMPARE_TEXT = "Сравнить выбранные приближения VIM-N (каждое — отдельный расчёт)"
 DISPLAY_ALL_TEXT = "Все доступные кривые"
 POSSIBLE_PREFIX, UNAVAILABLE_PREFIX = "○ возможно после расчёта — ", "✕ недоступно — "
 
@@ -285,10 +338,87 @@ class SeriesDialog(QDialog):
         super().accept()
 
 
+# The persistent input of an embedded model panel: exactly the widgets its ``inputs()`` / ``set_inputs()`` read and write (the
+# theory of the shear panel is not here: it follows «Модель расчёта», which is part of the setup state itself).
+PANEL_TEXT_DICTS = ("fields", "policy")
+PANEL_TEXTS = ("loads",)
+PANEL_CHOICES = ("bc", "mode", "load_unit", "linearisation")
+PANEL_NUMBERS = ("n_x", "n_y", "N")
+PANEL_CHECKS = ("elastic", "relax")
+
+
+def panel_entries(panel):
+    """The typed input of an embedded panel as it stands in its widgets (text as typed, so an incomplete or invalid value is
+    also a change); None for a panel without input. Compared with the entries at the last save or open: unsaved changes."""
+    if panel is None or not hasattr(panel, "inputs"):
+        return None
+    out = []
+    for name in PANEL_TEXT_DICTS:
+        for key, edit in sorted((getattr(panel, name, None) or {}).items()):
+            out.append((f"{name}.{key}", edit.text()))
+    for name in PANEL_TEXTS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).text()))
+    for name in PANEL_CHOICES:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).currentData()))
+    for name in PANEL_NUMBERS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).value()))
+    for name in PANEL_CHECKS:
+        if getattr(panel, name, None) is not None:
+            out.append((name, getattr(panel, name).isChecked()))
+    return tuple(out)
+
+
+def restore_entries(panel, entries):
+    """Put ``entries`` (of ``panel_entries``) back into the widgets of the panel: the choices first, then the numbers, texts and
+    switches (a choice handler only updates explanatory labels, never an input)."""
+    values = dict(entries)
+    for name in PANEL_CHOICES:
+        if name in values:
+            combo = getattr(panel, name)
+            combo.setCurrentIndex(combo.findData(values[name]))
+    for name in PANEL_NUMBERS:
+        if name in values:
+            getattr(panel, name).setValue(values[name])
+    for name in PANEL_TEXT_DICTS:
+        for key, edit in (getattr(panel, name, None) or {}).items():
+            if f"{name}.{key}" in values:
+                edit.setText(values[f"{name}.{key}"])
+    for name in PANEL_TEXTS:
+        if name in values:
+            getattr(panel, name).setText(values[name])
+    for name in PANEL_CHECKS:
+        if name in values:
+            getattr(panel, name).setChecked(values[name])
+
+
+def _panel_signals(panel):
+    """The change signals of the widgets of ``panel_entries``."""
+    for name in PANEL_TEXT_DICTS:
+        for edit in (getattr(panel, name, None) or {}).values():
+            yield edit.textChanged
+    for name in PANEL_TEXTS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).textChanged
+    for name in PANEL_CHOICES:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).currentIndexChanged
+    for name in PANEL_NUMBERS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).valueChanged
+    for name in PANEL_CHECKS:
+        if getattr(panel, name, None) is not None:
+            yield getattr(panel, name).toggled
+
+
 class SetupView(QWidget):
     runRequested = Signal()
     saveRequested = Signal()  # «Сохранить проект» (Ctrl+S): the setup as a project .kkv, without results
     saveAsRequested = Signal()  # «Сохранить как…» (Ctrl+Shift+S)
+    femWindowRequested = Signal()  # «Только МКЭ: сходимость по сетке…» (the FEM-only window, D-076)
+    panelEdited = Signal()  # an input of an embedded model panel changed (the project's unsaved-changes mark)
 
     def __init__(self, model=None, session=None, demo=False, n_selectable=None, parent=None):
         """n_selectable: values of N the user may choose (the functional preview passes PREVIEW_N = (1,));
@@ -374,19 +504,12 @@ class SetupView(QWidget):
         supports.body.addLayout(row)
         self.support_text = label(SUPPORT_TEXT[st.supports], "secondary", wrap=True)
         supports.body.addWidget(self.support_text)
-        self.cccc_warning = Note(CCCC_WARNING, "testdata")
+        self.cccc_warning = label(CCCC_WARNING, "secondary", wrap=True)
         supports.body.addWidget(self.cccc_warning)
-        supports.body.addWidget(label_with_info(INDEPENDENT_TITLE, "verification.d2"))
-        self.d2 = QCheckBox(D2_TEXT)
+        self.d2 = QCheckBox(D2_TEXT)  # shown in «Методы расчёта и сравнение»
         self.d2.setChecked(st.with_d2)
         self.d2.setToolTip(D2_TOOLTIP)
         set_help(self.d2, "verification.d2")
-        supports.body.addWidget(self.d2)
-        self.ssss_independent = label(SSSS_INDEPENDENT, "secondary", wrap=True)
-        supports.body.addWidget(self.ssss_independent)
-        self.fem_note = label(FEM_NOTE, "secondary", wrap=True)
-        self.fem_note.setVisible(not self.preview)
-        supports.body.addWidget(self.fem_note)
         self.errors_supports = error_label()
         supports.body.addWidget(self.errors_supports)
         supports.body.addStretch(1)
@@ -395,11 +518,6 @@ class SetupView(QWidget):
         self.method_grid = QGridLayout()
         self.method_grid.setHorizontalSpacing(12)
         self.method_grid.setVerticalSpacing(8)
-        self.theory = QComboBox()
-        for text, _ in THEORIES:
-            self.theory.addItem(text)
-        _disable_items(self.theory, [enabled for _, enabled in THEORIES])
-        set_help(self.theory, "param.theory")
         self.N = QComboBox()
         for n in N_VALUES:
             self.N.addItem(self._n_text(st.supports, n), n)
@@ -424,23 +542,20 @@ class SetupView(QWidget):
         self.strict = QCheckBox("Строгий режим")
         self.strict.setChecked(st.strict)
         set_help(self.strict, "param.stop.strict")
-        self.research = QCheckBox(RESEARCH_TEXT)
-        self.research.setChecked(st.research)
-        self.research.setToolTip(RESEARCH_TOOLTIP)
-        self.research_rule = QComboBox()
-        for key in R4_RESEARCH_MODES:
-            self.research_rule.addItem(RESEARCH_RULE_TEXT[key], key)
-        self.research_rule.setCurrentIndex(R4_RESEARCH_MODES.index(st.r4_mode) if st.research else 0)
-        self.research_rule.setEnabled(st.research)
-        self.research_rule.setToolTip("Правило остановки исследовательского продолжения; доступно только при "
-                                      "включённом исследовательском режиме")
+        self.r4_mode = QComboBox()
+        for key in R4_MODES:
+            self.r4_mode.addItem(R4_MODE_CHOICE[key], key)
+        self.r4_mode.setCurrentIndex(R4_MODES.index(st.r4_mode))
+        self.r4_mode.setToolTip(RESEARCH_TOOLTIP)
         self.r4_mode_text = label(R4_MODE_TEXT[st.r4_mode], "secondary")
         self.r4_mode_text.setWordWrap(True)
+        self.r4_effective = label(R4_EFFECTIVE[st.r4_mode], "secondary", wrap=True)
+        self.r46_domain = label(r46_domain_text(), "secondary", wrap=True)
         self.transform = QComboBox()
         for key in TRANSFORMS:
             self.transform.addItem({"fft": "fft — основной путь", "dense": f"dense — max(n_x, n_y) ≤ {DENSE_N_MAX}"}[key], key)
         self.transform.setCurrentIndex(TRANSFORMS.index(st.transform))
-        for combo in (self.N, self.research_rule, self.transform):
+        for combo in (self.N, self.r4_mode, self.transform):
             # long item texts must not widen the method block beyond the page (no horizontal scroll)
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(16)
@@ -452,8 +567,9 @@ class SetupView(QWidget):
         self._fill_cccc_steps(st.N if st.supports == "CCCC" else 1, st.cccc_half_steps)
         self.cccc_half_steps.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cccc_half_steps.setMinimumContentsLength(16)
-        self.cccc_half_steps.setToolTip("Точное число полушагов CCCC: N = 1 — 1…8; N = 2–6 — 1 или 2 (s = 2 только после RN-5 "
-                                        "и RT-7 этого расчёта, на сетках до 32 × 32). По умолчанию 1; сбрасывается при смене N")
+        self.cccc_half_steps.setToolTip("Точное число полушагов CCCC: N = 1 — 1…8; N = 2–6 — 1…32 (s = 2 только после RN-5 "
+                                        "и RT-7 этого расчёта, s ≥ 3 — только по сертификату D-075 этого расчёта; на сетках до "
+                                        "32 × 32). По умолчанию 1; сбрасывается при смене N")
         self.half_steps = UnitField(t["half_steps"])
         self.half_steps.setToolTip(f"Предел полушагов; не больше s_max = {R4_FIXED['s_max']} (D-048.3). В режиме "
                                    "фиксированного числа — точное число полушагов")
@@ -469,7 +585,6 @@ class SetupView(QWidget):
         self._advanced_cells = set()
         half_steps_cells = []
         for text, w, topic, scopes, advanced in (
-            ("Теория", self.theory, "param.theory", ("all",), False),
             (N_LABEL, self.N, None if self.preview else "param.N", ("all",), False),
             ("Разбиение по X (nₓ)", self.n_x, "param.grid.nx", ("all",), False),
             ("Разбиение по Y (nᵧ)", self.n_y, "param.grid.ny", ("all",), False),
@@ -481,10 +596,9 @@ class SetupView(QWidget):
             ("Мин. полушагов s_min", self.s_min, "param.stop.s_min", ("r3",), True),
             ("Макс. полушагов s_max", self.s_max, "param.stop.s_max", ("r3",), True),
             ("Режим остановки", self.strict, "param.stop.strict", ("r3",), True),
-            ("Режим R4", self.research, None, ("r4",), True),
-            ("Остановка исследования", self.research_rule, None, ("r4",), True),
+            (R4_MODE_LABEL, self.r4_mode, None, ("r4",), False),
+            ("Полушагов", self.half_steps, "param.halfsteps", ("r4",), False),
             (TRANSFORM_LABEL, self.transform, None, ("r4",), True),
-            ("Полушагов (предел)", self.half_steps, "param.halfsteps", ("r4",), True),
         ):
             cell = QWidget()
             box = QVBoxLayout(cell)
@@ -496,7 +610,7 @@ class SetupView(QWidget):
             if key is not None:
                 self.errors[key] = error_label()
                 box.addWidget(self.errors[key])
-            if w is self.research:
+            if w is self.r4_mode:
                 box.addWidget(self.r4_mode_text)
             if w is self.transform:
                 self.errors_transform = error_label()
@@ -504,13 +618,16 @@ class SetupView(QWidget):
             if w is self.ssss_research:
                 self.errors_research = error_label()
                 box.addWidget(self.errors_research)
+                box.addWidget(self.r46_domain)
             if w is self.N:
                 self.route_status = StatusLabel(*ROUTE_STATUS[st.scope])
                 self.route_status.setWordWrap(True)
                 box.addWidget(self.route_status)
             box.addStretch(1)
-            if w is self.half_steps:  # the same field: research N = 4-6 (main block), R4 (advanced)
+            if w is self.half_steps:  # the same field: research N = 4-6, R4 (with the line of the effective budget)
                 half_steps_cells.append(cell)
+                if "r4" in scopes:
+                    box.insertWidget(box.count() - 1, self.r4_effective)
             self._method_cells.append(cell)
             self._cell_scopes[cell] = scopes
             if advanced:
@@ -521,6 +638,7 @@ class SetupView(QWidget):
         method.body.addWidget(self.grid_note)
         self.diagnostic_note = label(DIAGNOSTIC_NOTE, "secondary", wrap=True)
         method.body.addWidget(self.diagnostic_note)
+        method.body.addWidget(self._certificate_box(st))
         self.advanced_toggle = self._toggle(ADVANCED_TITLE)
         self.advanced_box = QWidget()
         advanced_lay = QVBoxLayout(self.advanced_box)
@@ -553,6 +671,8 @@ class SetupView(QWidget):
         method.body.addWidget(self.details_toggle)
         method.body.addWidget(self.details_box)
 
+        approx = self._approximations_card(st)
+
         summary = Card("Сводка")
         self.summary_grid = QGridLayout()
         self.summary_grid.setHorizontalSpacing(16)
@@ -570,7 +690,7 @@ class SetupView(QWidget):
         summary.body.addStretch(1)
 
         results = Card(RESULTS_TITLE, right=label("только показ", "tag"))
-        results.body.addWidget(label(RESULTS_NOTE, "secondary", wrap=True))
+        results.setToolTip(RESULTS_NOTE + " " + RESULTS_AFTER)  # the explanation stays available, not a paragraph
         self.display_all = QCheckBox(DISPLAY_ALL_TEXT)
         self.display_all.setToolTip("Отметить все кривые, которые выбранный маршрут может дать")
         self.display_all.clicked.connect(self._on_display_all)
@@ -588,7 +708,6 @@ class SetupView(QWidget):
             display_grid.addWidget(status, r, 1)
             self.display_boxes[key], self.display_status[key] = box, status
         results.body.addLayout(display_grid)
-        results.body.addWidget(label(RESULTS_AFTER, "secondary", wrap=True))
 
         self.scheme = Card("Схема модели", right=label("схема условная", "tag"))
         # The scheme shows the current input (this model), never the run snapshot.
@@ -597,7 +716,8 @@ class SetupView(QWidget):
 
         self.cards = {
             "geometry": geometry, "material": material, "load": load,
-            "supports": supports, "method": method, "results": results, "summary": summary, "scheme": self.scheme,
+            "supports": supports, "method": method, "approx": approx, "results": results, "summary": summary,
+            "scheme": self.scheme,
         }
         content = QWidget()
         self.grid = QGridLayout(content)
@@ -617,7 +737,14 @@ class SetupView(QWidget):
         self.banner_box = banner_box
         banner_box.setVisible(False)
         outer.addWidget(banner_box)
-        outer.addWidget(scroll, 1)
+        outer.addWidget(self._model_bar(st))
+        from PySide6.QtWidgets import QStackedWidget
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(scroll)
+        self.panels = {}  # model key -> its embedded panel (created on first choice by ``panel_provider``)
+        self.panel_provider = None  # set by the application: key -> QWidget (the existing panel of that model)
+        outer.addWidget(self.pages, 1)
         self.mode = None
         self._apply_mode("wide")
 
@@ -662,15 +789,322 @@ class SetupView(QWidget):
         self.load_mode.changed.connect(lambda key: self.model.set_choice(load_mode=key))
         self.N.currentIndexChanged.connect(lambda i: self.model.set_choice(N=self.N.itemData(i)))
         self.strict.toggled.connect(lambda on: self.model.set_choice(strict=on))
-        self.research.toggled.connect(self._on_research)
+        self.r4_mode.currentIndexChanged.connect(self._on_r4_mode)
         self.ssss_research.toggled.connect(lambda on: self.model.set_choice(ssss_research=on))
-        self.d2.toggled.connect(lambda on: self.model.set_choice(with_d2=on))
+        self.d2.toggled.connect(lambda on: self.model.set_choice(
+            **({"with_fd_ssss": on} if self.model.state.supports == "SSSS" else {"with_d2": on})))
         self.cccc_half_steps.currentIndexChanged.connect(self._on_cccc_steps)
-        self.research_rule.currentIndexChanged.connect(self._on_research_rule)
         self.transform.currentIndexChanged.connect(
             lambda i: self.model.set_choice(transform=self.transform.itemData(i)))
         self.model.changed.connect(self.refresh)
         self.refresh()
+
+    # «Сертификат D-075» (KK-VIM-UNIFIED-CERTIFIED-APPLICATION-01) -----------------------------------------------------
+    def _certificate_box(self, st):
+        """P, time and memory limits of the certificate of s >= 3 (D-075.2); shown only for a certified request."""
+        self.cert_box = QWidget()
+        lay = QVBoxLayout(self.cert_box)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(label(CERT_TITLE, "fieldLabel"))
+        row = QHBoxLayout()
+        self.cert_bits = QSpinBox()
+        self.cert_bits.setRange(1, 1_000_000)
+        self.cert_bits.setValue(st.cert_bits)
+        self.cert_bits.setSuffix(" бит")
+        self.cert_bits.setToolTip(f"P — точность центров сертификата, бит; по умолчанию {CAPABILITIES['cccc_certificate_defaults'].bits}")
+        self.cert_time = QDoubleSpinBox()
+        self.cert_time.setDecimals(1)
+        self.cert_time.setRange(0.1, 1e7)
+        self.cert_time.setValue(st.cert_time_limit_s)
+        self.cert_time.setSuffix(" с")
+        self.cert_time.setToolTip("Предел времени сертификата одного расчёта; превышение — отказ исполнения (TIME_LIMIT)")
+        self.cert_memory = QDoubleSpinBox()
+        self.cert_memory.setDecimals(0)
+        self.cert_memory.setRange(1, 1e7)
+        self.cert_memory.setValue(st.cert_memory_limit_mb)
+        self.cert_memory.setSuffix(" МБ")
+        self.cert_memory.setToolTip("Предел пиковой памяти процесса; превышение — отказ исполнения (MEMORY_LIMIT)")
+        for text, w in (("P", self.cert_bits), ("Время", self.cert_time), ("Память", self.cert_memory)):
+            row.addWidget(label(text, "secondary"))
+            row.addWidget(w)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addWidget(label(CERT_NOTE, "secondary", wrap=True))
+        self.cert_bits.valueChanged.connect(lambda v: self.model.set_choice(cert_bits=int(v)))
+        self.cert_time.valueChanged.connect(lambda v: self.model.set_choice(cert_time_limit_s=float(v)))
+        self.cert_memory.valueChanged.connect(lambda v: self.model.set_choice(cert_memory_limit_mb=float(v)))
+        self.cert_box.setVisible(st.certified)
+        return self.cert_box
+
+    def _show_certificate(self, st):
+        self.cert_box.setVisible(st.certified and not self.preview)
+        for spin, value in ((self.cert_bits, st.cert_bits), (self.cert_time, st.cert_time_limit_s),
+                            (self.cert_memory, st.cert_memory_limit_mb)):
+            if spin.value() != value:
+                spin.blockSignals(True)
+                spin.setValue(value)
+                spin.blockSignals(False)
+
+    # «Приближения VIM-N» (GUI-VIM-N16-COMPARISON-01) ------------------------------------------------------------------
+    def _model_bar(self, st):
+        """«Модель расчёта»: the six calculation models; each keeps its own input, solver and status."""
+        from kkvim_gui.model.setup_state import MODELS
+
+        bar = QWidget()
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(16, 12, 16, 0)
+        lay.setSpacing(10)
+        lay.addWidget(label_with_info(MODEL_TITLE, "param.theory", "cardTitle"))
+        self.model_combo = QComboBox()
+        set_help(self.model_combo, "param.theory")
+        for key, title, text in MODELS:
+            self.model_combo.addItem(title, key)
+            self.model_combo.setItemData(self.model_combo.count() - 1, text, Qt.ItemDataRole.ToolTipRole)
+        self.model_combo.setCurrentIndex(self.model_combo.findData(st.model))
+        self.model_combo.setMinimumContentsLength(30)
+        self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.model_combo.setEnabled(not self.preview)
+        self.model_combo.currentIndexChanged.connect(lambda i: self.model.set_choice(model=self.model_combo.itemData(i)))
+        lay.addWidget(self.model_combo)
+        self.model_text = label("", "secondary", wrap=True)
+        lay.addWidget(self.model_text, 1)
+        self.model_details = self._toggle("Подробности модели")
+        self.model_details.setToolTip("Политика, допущения и статус модели (полный текст; научный статус показан слева)")
+        self.model_details.toggled.connect(self._show_model_details)
+        lay.addWidget(self.model_details)
+        return bar
+
+    def _show_model_details(self, on):
+        panel = self.current_panel()
+        note = getattr(panel, "banner_note", None)
+        self.model_details.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        if note is not None:
+            note.setVisible(on)
+
+    def _panel(self, key):
+        """The embedded panel of a model other than Kirchhoff–Love (created once)."""
+        group = {"fsdt": "shear", "tsdt": "shear"}.get(key, key)
+        panel = self.panels.get(group)
+        if panel is None:
+            panel = self.panel_provider(group) if self.panel_provider is not None else None
+            if panel is None:  # no application (tests of the form alone): a plain statement, no calculation
+                panel = label("Панель этой модели доступна в приложении КК-ВИМ.", "secondary", wrap=True)
+            else:
+                panel.default_entries = panel_entries(panel)  # the panel's own defaults (M-1: a new project starts from them)
+                for signal in _panel_signals(panel):
+                    signal.connect(lambda *_: self.panelEdited.emit())
+            self.panels[group] = panel
+            self.pages.addWidget(panel)
+        if group == "shear" and hasattr(panel, "theory"):
+            panel.theory.setCurrentIndex(panel.theory.findData(key))
+        return panel
+
+    def reset_panels(self):
+        """Every embedded panel back to its own defaults (a new project, or before the input of an opened project is applied):
+        nothing typed for one project reaches another. A running calculation of a panel is not touched."""
+        for panel in self.panels.values():
+            defaults = getattr(panel, "default_entries", None)
+            if defaults is not None:
+                restore_entries(panel, defaults)
+
+    def current_panel(self):
+        """The panel of the chosen model, or None for Kirchhoff–Love."""
+        st = self.model.state
+        return None if st.model == "kirchhoff" else self._panel(st.model)
+
+    def _show_model(self, st):
+        from kkvim_gui.model.setup_state import MODEL_TEXTS
+
+        if self.model_combo.currentData() != st.model:
+            self.model_combo.blockSignals(True)
+            self.model_combo.setCurrentIndex(self.model_combo.findData(st.model))
+            self.model_combo.blockSignals(False)
+        kirchhoff = st.model == "kirchhoff"
+        self.model_text.setText(MODEL_TEXTS[st.model] + ("" if kirchhoff else ". " + MODEL_PANEL_NOTE))
+        self.pages.setCurrentWidget(self.scroll if kirchhoff else self._panel(st.model))
+        self.run_button.setVisible(kirchhoff)
+        self.check_text.setVisible(kirchhoff)
+        panel = None if kirchhoff else self._panel(st.model)
+        self.model_details.setVisible(getattr(panel, "banner_note", None) is not None)
+        if panel is not None and getattr(panel, "banner_note", None) is not None:
+            panel.banner_note.setVisible(self.model_details.isChecked())
+        self.goto_error.setVisible(kirchhoff and bool(self.shown_errors))
+
+    def _approximations_card(self, st):
+        card = Card(METHODS_TITLE)
+        self.kkvim_line = label("", "fieldLabel", wrap=True)
+        card.body.addWidget(self.kkvim_line)
+        self.compare = QCheckBox(APPROX_COMPARE_TEXT)
+        self.compare.setChecked(st.compare)
+        self.compare.setToolTip("Выключено — один расчёт с N из «Расчётная модель и метод КК-ВИМ». Включено — каждое выбранное VIM-N "
+                                "рассчитывается отдельно своим маршрутом (для одной нагрузки или для каждой нагрузки серии)")
+        self.compare.toggled.connect(lambda on: self.model.set_choice(compare=on))
+        card.body.addWidget(self.compare)
+        row = QHBoxLayout()
+        self.approx_boxes = {}
+        for n in N_VALUES:
+            box = QCheckBox(f"VIM-{n}")
+            box.setChecked(n in st.approximations)
+            box.setToolTip(f"Приближение с N = {n} членами разделённого представления — отдельный расчёт своим маршрутом")
+            box.toggled.connect(lambda on, k=n: self._on_approx(k, on))
+            self.approx_boxes[n] = box
+            row.addWidget(box)
+        row.addStretch(1)
+        card.body.addLayout(row)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        self.cmp_r4_mode = QComboBox()
+        for key in R4_MODES:
+            self.cmp_r4_mode.addItem(R4_MODE_TEXT[key], key)
+        self.cmp_r4_mode.setCurrentIndex(R4_MODES.index(st.cmp_r4_mode))
+        self.cmp_r4_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmp_r4_mode.setMinimumContentsLength(16)
+        self.cmp_r4_mode.currentIndexChanged.connect(lambda i: self.model.set_choice(cmp_r4_mode=self.cmp_r4_mode.itemData(i)))
+        self.cmp_r4_steps = QSpinBox()
+        self.cmp_r4_steps.setRange(1, R4_FIXED["s_max"])
+        self.cmp_r4_steps.setValue(st.cmp_r4_half_steps)
+        self.cmp_r4_steps.valueChanged.connect(lambda v: self.model.set_choice(cmp_r4_half_steps=v))
+        self.cmp_research = QCheckBox("Исследовательский путь SSSS N = 4–6 (D-056.7)")
+        self.cmp_research.setChecked(st.cmp_ssss_research)
+        self.cmp_research.toggled.connect(lambda on: self.model.set_choice(cmp_ssss_research=on))
+        self.cmp_r46_steps = QSpinBox()
+        self.cmp_r46_steps.setRange(1, CAPABILITIES["ssss_research_s_max"])
+        self.cmp_r46_steps.setValue(st.cmp_r46_half_steps)
+        self.cmp_r46_steps.valueChanged.connect(lambda v: self.model.set_choice(cmp_r46_half_steps=v))
+        self.cmp_s1 = QComboBox()
+        for v in CCCC_HALF_STEPS["cccc_n1"]:
+            self.cmp_s1.addItem(f"s = {v}", v)
+        self.cmp_s1.setCurrentIndex(self.cmp_s1.findData(st.cmp_cccc_s1))
+        self.cmp_s1.currentIndexChanged.connect(lambda i: self.model.set_choice(cmp_cccc_s1=self.cmp_s1.itemData(i)))
+        self.cmp_s26 = QComboBox()
+        for v in CCCC_HALF_STEPS["cccc_n23"]:
+            self.cmp_s26.addItem(f"s = {v}" + (" (после RN-5, RT-7)" if v == 2 else " (сертификат D-075)" if v >= 3 else ""), v)
+        self.cmp_s26.setCurrentIndex(self.cmp_s26.findData(st.cmp_cccc_s26))
+        self.cmp_s26.currentIndexChanged.connect(lambda i: self.model.set_choice(cmp_cccc_s26=self.cmp_s26.itemData(i)))
+        self.cmp_fem = QCheckBox(FEM_TEXT)
+        self.cmp_fem.setToolTip(FEM_TOOLTIP)
+        self.cmp_fem.setChecked(st.cmp_fem)
+        self.cmp_fem.toggled.connect(lambda on: self.model.set_choice(cmp_fem=on))
+        self.cmp_fem_mesh = QSpinBox()
+        self.cmp_fem_mesh.setRange(*CMP_FEM_MESH_RANGE)
+        self.cmp_fem_mesh.setValue(st.cmp_fem_mesh)
+        self.cmp_fem_mesh.valueChanged.connect(lambda v: self.model.set_choice(cmp_fem_mesh=v))
+        self.approx_cells = {}
+        for i, (key, text, w) in enumerate((
+                ("r4_mode", "SSSS, VIM-2–3 (R4): режим", self.cmp_r4_mode),
+                ("r4_steps", f"SSSS, VIM-2–3: полушагов (предел; в фиксированном режиме — ровно), ≤ {R4_FIXED['s_max']}",
+                 self.cmp_r4_steps),
+                ("r46", "SSSS, VIM-4–6", self.cmp_research),
+                ("r46_steps", f"SSSS, VIM-4–6: полушагов ровно (область D-056.7: ≤ {CAPABILITIES['ssss_research_s_max']})",
+                 self.cmp_r46_steps),
+                ("s1", "CCCC, VIM-1: полушагов ровно (D-061: 1…8)", self.cmp_s1),
+                ("s26", "CCCC, VIM-2–6: полушагов ровно (D-065, D-068, D-075: 1…32; s ≥ 3 — по сертификату, сетка ≤ 32)",
+                 self.cmp_s26))):
+            cell = QWidget()
+            box = QVBoxLayout(cell)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(4)
+            box.addWidget(label(text, "fieldLabel", wrap=True))
+            box.addWidget(w)
+            grid.addWidget(cell, i // 2, i % 2)
+            self.approx_cells[key] = cell
+        card.body.addLayout(grid)
+        self.errors_approx = error_label()
+        card.body.addWidget(self.errors_approx)
+        self.approx_plan = label("", wrap=True)
+        self.approx_plan.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        card.body.addWidget(self.approx_plan)
+        # МКР, МКЭ, analytical reference: one place for every independent method (no planned-feature labels)
+        card.body.addWidget(self.d2)
+        fem_row = QHBoxLayout()
+        fem_row.addWidget(self.cmp_fem)
+        fem_row.addWidget(label("сетка m × m:", "secondary"))
+        fem_row.addWidget(self.cmp_fem_mesh)
+        fem_row.addStretch(1)
+        card.body.addLayout(fem_row)
+        self.analytic = label("", "secondary", wrap=True)
+        card.body.addWidget(self.analytic)
+        self.fem_window_button = QToolButton()
+        self.fem_window_button.setText(FEM_WINDOW_TEXT)
+        self.fem_window_button.setToolTip("Отдельное окно независимого МКЭ (Морли): несколько сеток и нагрузок, сходимость по сетке, "
+                                          "поля, моменты и напряжения; не решатель КК-ВИМ")
+        self.fem_window_button.clicked.connect(self.femWindowRequested)
+        card.body.addWidget(self.fem_window_button)
+        details = self._toggle("Что означают VIM-N, s и k")
+        note = label(APPROX_NOTE, "secondary", wrap=True)
+        note.setVisible(False)
+        details.toggled.connect(lambda on: self._expand(details, note, on))
+        card.body.addWidget(details)
+        card.body.addWidget(note)
+        return card
+
+    def _on_approx(self, n, on):
+        chosen = self.model.state.approximations
+        self.model.set_choice(approximations=chosen | {n} if on else chosen - {n})
+
+    def _show_approximations(self, st):
+        from kkvim_gui.model import approximations as ap
+
+        if self.compare.isChecked() != st.compare:
+            self.compare.blockSignals(True)
+            self.compare.setChecked(st.compare)
+            self.compare.blockSignals(False)
+        for n, box in self.approx_boxes.items():
+            if box.isChecked() != (n in st.approximations):
+                box.blockSignals(True)
+                box.setChecked(n in st.approximations)
+                box.blockSignals(False)
+            box.setEnabled(st.compare and not self.locked)
+        for combo, value in ((self.cmp_r4_mode, st.cmp_r4_mode), (self.cmp_s1, st.cmp_cccc_s1), (self.cmp_s26, st.cmp_cccc_s26)):
+            if combo.currentData() != value:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(combo.findData(value))
+                combo.blockSignals(False)
+        for spin, value in ((self.cmp_r4_steps, st.cmp_r4_half_steps), (self.cmp_r46_steps, st.cmp_r46_half_steps)):
+            if spin.value() != value:
+                spin.blockSignals(True)
+                spin.setValue(value)
+                spin.blockSignals(False)
+        if self.cmp_fem.isChecked() != st.cmp_fem:
+            self.cmp_fem.blockSignals(True)
+            self.cmp_fem.setChecked(st.cmp_fem)
+            self.cmp_fem.blockSignals(False)
+        if self.cmp_fem_mesh.value() != st.cmp_fem_mesh:
+            self.cmp_fem_mesh.blockSignals(True)
+            self.cmp_fem_mesh.setValue(st.cmp_fem_mesh)
+            self.cmp_fem_mesh.blockSignals(False)
+        if self.cmp_research.isChecked() != st.cmp_ssss_research:
+            self.cmp_research.blockSignals(True)
+            self.cmp_research.setChecked(st.cmp_ssss_research)
+            self.cmp_research.blockSignals(False)
+        chosen = st.approximations
+        ssss = st.supports == "SSSS"
+        shown = {"r4_mode": ssss and bool(chosen & {2, 3}),
+                 "r4_steps": ssss and bool(chosen & {2, 3}) and st.cmp_r4_mode != R4_NORMATIVE,
+                 "r46": ssss and bool(chosen & {4, 5, 6}), "r46_steps": ssss and bool(chosen & {4, 5, 6}),
+                 "s1": not ssss and 1 in chosen, "s26": not ssss and bool(chosen - {1})}
+        for key, cell in self.approx_cells.items():
+            cell.setVisible(st.compare and shown[key])
+            cell.setEnabled(not self.locked)
+        self.cmp_fem_mesh.setEnabled(st.cmp_fem and not self.locked)
+        self.kkvim_line.setText("КК-ВИМ: сравнение выбранных VIM-N" if st.compare else KKVIM_SINGLE.format(N=st.N))
+        self.analytic.setText(ANALYTIC_TEXT[st.supports])
+        self.d2.setText(FDM_TEXT[st.supports])
+        if not st.compare:
+            self.approx_plan.setText("Выполняется МКЭ вместе с VIM-" + f"{st.N} (сравнение одного приближения с МКЭ)."
+                                     if st.cmp_fem else "")
+            self.approx_plan.setVisible(st.cmp_fem)
+        else:
+            self.approx_plan.setVisible(True)
+            loads = series_preview(st) if st.series else None
+            count = len(chosen) * (len(loads) if loads else 1)
+            lines = [f"План: {count} отдельных расчётов ({len(chosen)} приближений × "
+                     f"{len(loads) if loads else 1} нагрузок); каждое VIM-N — свой маршрут:"]
+            lines += [f"• {ap.plan_text(item)}" for item in ap.plan(st)]
+            self.approx_plan.setText("\n".join(lines))
+        self.N.setEnabled(not st.compare and not self.locked)
 
     @staticmethod
     def _toggle(text):
@@ -699,12 +1133,12 @@ class SetupView(QWidget):
     def _advanced_error(self):
         scope = self.model.state.scope
         keys = [k for k in self.ADVANCED_KEYS if k in self.shown_errors]
-        return bool(keys) or ("half_steps" in self.shown_errors and scope == "r4")
+        return bool(keys)
 
     # Model binding and validation
-    def _on_research(self, on):
-        """The research continuation is chosen only by this explicit switch (D-048.5)."""
-        self.model.set_choice(r4_mode=self.research_rule.currentData() if on else R4_NORMATIVE)
+    def _on_r4_mode(self, index):
+        """The research continuation is chosen only by this explicit choice (D-048.5)."""
+        self.model.set_choice(r4_mode=self.r4_mode.itemData(index))
 
     def _n_text(self, supports, n):
         if self.preview and n not in self.n_selectable:
@@ -724,10 +1158,6 @@ class SetupView(QWidget):
         value = self.cccc_half_steps.itemData(index)
         if value is not None and self.model.state.supports == "CCCC":
             self.model.set_choice(cccc_half_steps=value)
-
-    def _on_research_rule(self, index):
-        if self.research.isChecked():
-            self.model.set_choice(r4_mode=self.research_rule.itemData(index))
 
     def _on_text(self, key, text):
         self.model.set_text(key, text)
@@ -751,15 +1181,18 @@ class SetupView(QWidget):
             self.load_mode.set_current(st.load_mode)
         self.support_text.setText(SUPPORT_TEXT[st.supports])
         self.cccc_warning.setVisible(st.supports == "CCCC")
-        self.d2.setVisible(st.supports == "CCCC" and not self.preview)
-        self.ssss_independent.setVisible(st.supports == "SSSS" and not self.preview)
-        if self.d2.isChecked() != st.with_d2:
+        self.d2.setVisible(st.supports in ("CCCC", "SSSS") and not self.preview)
+        self.d2.setToolTip(D2_TOOLTIP_SSSS if st.supports == "SSSS" else D2_TOOLTIP)
+        chosen = st.with_fd_ssss if st.supports == "SSSS" else st.with_d2
+        if self.d2.isChecked() != chosen:
             self.d2.blockSignals(True)
-            self.d2.setChecked(st.with_d2)
+            self.d2.setChecked(chosen)
             self.d2.blockSignals(False)
         self.route_status.set_status(*ROUTE_STATUS[st.scope])
         self._show_load(st)
         self._show_display(st)
+        self._show_approximations(st)
+        self._show_certificate(st)
         if self._n_supports != st.supports:  # the N items name the route of the selected supports
             self._n_supports = st.supports
             for i, n in enumerate(N_VALUES):
@@ -776,14 +1209,11 @@ class SetupView(QWidget):
         if self.strict.isChecked() != st.strict:
             self.strict.setChecked(st.strict)
         # the model is the source: showing it must not choose a mode back (no implicit research run)
-        rule = st.r4_mode if st.research else R4_RESEARCH_STOP  # the choice is reset with the mode
-        for w in (self.research, self.research_rule):
-            w.blockSignals(True)
-        self.research.setChecked(st.research)
-        self.research_rule.setCurrentIndex(R4_RESEARCH_MODES.index(rule))
-        for w in (self.research, self.research_rule):
-            w.blockSignals(False)
-        self.research_rule.setEnabled(st.research and not self.locked)
+        if self.r4_mode.currentData() != st.r4_mode:
+            self.r4_mode.blockSignals(True)
+            self.r4_mode.setCurrentIndex(R4_MODES.index(st.r4_mode))
+            self.r4_mode.blockSignals(False)
+        self.r4_effective.setText(R4_EFFECTIVE[st.r4_mode])
         self.r4_mode_text.setText(R4_MODE_TEXT[st.r4_mode])
         self.r4_mode_text.setProperty("role", "figureMark" if st.research else "secondary")
         repolish(self.r4_mode_text)
@@ -796,7 +1226,9 @@ class SetupView(QWidget):
                  and float(nx[0]).is_integer() and float(ny[0]).is_integer() else "")
         self.grid_note.setText(GRID_NOTE.format(nodes=nodes))
         scope = scope_of(st.N, st.supports)
-        if scope != getattr(self, "_scope", None):
+        layout_key = (scope, st.compare, frozenset(st.scopes), st.r4_mode)
+        if layout_key != getattr(self, "_layout_key", None):
+            self._layout_key = layout_key
             self._scope = scope
             for key, note in self.scope_notes.items():
                 note.setVisible(key == scope)
@@ -808,6 +1240,9 @@ class SetupView(QWidget):
         if "supports" in self.shown_errors and not self.model.errors().get("supports"):
             self._show_error("supports", None)
             self._update_status()
+        if "approximations" in self.shown_errors and not self.model.errors().get("approximations"):
+            self._show_error("approximations", None)
+            self._update_status()
         if "research" in self.shown_errors and not self.model.errors().get("research"):
             self._show_error("research", None)
             self._update_status()
@@ -817,6 +1252,7 @@ class SetupView(QWidget):
             self._update_status()
         if self._advanced_error():
             self.open_advanced()
+        self._show_model(st)
 
     def _show_display(self, st):
         """«Результаты и сравнение»: the choice of the model and, for every curve, whether the route can give it."""
@@ -865,7 +1301,8 @@ class SetupView(QWidget):
             self.series_preview.setText(
                 f"Будет выполнено расчётов: {len(loads)} — q = " + "; ".join(f"{t} {u}" for t, u in loads)
                 if loads else "Значения q серии ещё не заданы правильно.")
-        self.run_button.setText("▶  Рассчитать серию" if series else "▶  Выполнить расчёт")
+        self.run_button.setText("▶  Рассчитать сравнение VIM-N" if st.compare else "▶  Рассчитать серию" if series else
+                                "▶  Выполнить расчёт")
 
     def check_field(self, key):
         _, error = validate_field(key, self.model.state.texts[key])
@@ -882,15 +1319,19 @@ class SetupView(QWidget):
         self._show_error("supports", errors.get("supports"))
         self._show_error("transform", errors.get("transform"))
         self._show_error("research", errors.get("research"))
+        self._show_error("approximations", errors.get("approximations"))
         self._update_status()
         if self._advanced_error():
             self.open_advanced()
         return errors
 
     def _show_error(self, key, error):
-        if key in ("supports", "transform", "research"):
+        if key in ("supports", "transform", "research", "approximations"):
             text = {"supports": self.errors_supports, "transform": self.errors_transform,
-                    "research": self.errors_research}[key]
+                    "research": self.errors_approx if self.model.state.compare else self.errors_research,
+                    "approximations": self.errors_approx}[key]
+            if key == "research":  # the label of the other mode is cleared (the mode may have been switched)
+                (self.errors_research if self.model.state.compare else self.errors_approx).setVisible(False)
             text.setText(error or "")
             text.setVisible(bool(error))
             if error:
@@ -926,11 +1367,13 @@ class SetupView(QWidget):
                 f.unit_combo.setEnabled(not locked)
         for key, b in self.supports.buttons.items():
             b.setEnabled(not locked and not (self.preview and key == "CCCC"))
-        for w in (self.theory, self.N, self.load_uniform, self.strict, self.research, self.transform, self.ssss_research,
-                  self.cccc_half_steps, self.load_mode, self.d2, self.series_button):
+        for w in (self.model_combo, self.N, self.load_uniform, self.strict, self.r4_mode, self.transform, self.ssss_research,
+                  self.cccc_half_steps, self.load_mode, self.d2, self.series_button, self.compare, self.cmp_r4_mode,
+                  self.cmp_r4_steps, self.cmp_research, self.cmp_r46_steps, self.cmp_s1, self.cmp_s26, self.cmp_fem, self.cmp_fem_mesh,
+                  self.cert_bits, self.cert_time, self.cert_memory):
             w.setEnabled(not locked)
-        self.research_rule.setEnabled(not locked and self.model.state.research)
         self._show_display(self.model.state)
+        self._show_approximations(self.model.state)
         self._update_status()
 
     def _update_status(self):
@@ -944,9 +1387,10 @@ class SetupView(QWidget):
             self.run_button.setEnabled(False)
             return
         if n:
-            key = next(k for k in (*self.fields, "supports", "transform", "research") if k in self.shown_errors)
+            key = next(k for k in (*self.fields, "supports", "transform", "research", "approximations") if k in self.shown_errors)
             first = FIELDS[key].label if key in FIELDS else {"supports": "Граничные условия",
-                                                             "transform": TRANSFORM_LABEL, "research": "Режим N = 4–6"}[key]
+                                                             "transform": TRANSFORM_LABEL, "research": "Режим N = 4–6",
+                                                             "approximations": APPROX_TITLE}[key]
             self.check_text.setText(f"⚠  Исправьте поля: {n} (первое — «{first}»). Расчёт не запускается.")
             self.check_text.setProperty("role", "fieldError")
         else:
@@ -960,7 +1404,7 @@ class SetupView(QWidget):
     def focus_first_error(self):
         for key, f in self.fields.items():
             if key in self.shown_errors:
-                if key in self.ADVANCED_KEYS or (key == "half_steps" and self.model.state.scope == "r4"):
+                if key in self.ADVANCED_KEYS:
                     self.open_advanced()
                 self.scroll.ensureWidgetVisible(f, 16, 48)
                 f.edit.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -1001,6 +1445,12 @@ class SetupView(QWidget):
         """Check everything; run only if the input is formally correct and no run is active."""
         if self.locked:
             return False
+        panel = self.current_panel()
+        if panel is not None:  # another model: its own panel checks and runs (its solver, its domain)
+            if hasattr(panel, "start"):
+                panel.start()
+                return True
+            return False
         if self.check_all():
             self.focus_first_error()
             return False
@@ -1038,8 +1488,10 @@ class SetupView(QWidget):
         for r in range(8):
             grid.setRowStretch(r, 0)
         c = self.cards
+        for r in range(9):
+            grid.setRowStretch(r, 0)
         if mode == "narrow":
-            order = ("geometry", "material", "load", "supports", "method", "results", "summary", "scheme")
+            order = ("geometry", "material", "load", "supports", "method", "approx", "results", "summary", "scheme")
             for r, key in enumerate(order):
                 grid.addWidget(c[key], r, 0)
             grid.setColumnStretch(0, 1)
@@ -1050,21 +1502,22 @@ class SetupView(QWidget):
             grid.addWidget(c["load"], 1, 0)
             grid.addWidget(c["supports"], 1, 1)
             grid.addWidget(c["method"], 2, 0, 1, 2)
-            grid.addWidget(c["results"], 3, 0, 1, 2)
-            grid.addWidget(c["summary"], 4, 0, 1, 2)
+            grid.addWidget(c["approx"], 3, 0, 1, 2)
+            grid.addWidget(c["results"], 4, 0, 1, 2)
+            grid.addWidget(c["summary"], 5, 0, 1, 2)
             grid.setColumnStretch(0, 3)
             grid.setColumnStretch(1, 3)
             if mode == "wide":
                 # top-aligned at the height for its width: the scheme neither stretches nor moves when the method card
                 # grows («Дополнительные параметры расчёта», «Технические подробности маршрута»)
-                grid.addWidget(c["scheme"], 0, 2, 5, 1, Qt.AlignmentFlag.AlignTop)
+                grid.addWidget(c["scheme"], 0, 2, 6, 1, Qt.AlignmentFlag.AlignTop)
                 grid.setColumnStretch(2, 4)
-                grid.setRowStretch(5, 1)
+                grid.setRowStretch(6, 1)
                 c["scheme"].setMinimumHeight(0)
             else:
-                grid.addWidget(c["scheme"], 5, 0, 1, 2)
+                grid.addWidget(c["scheme"], 6, 0, 1, 2)
                 c["scheme"].setMinimumHeight(360)
-                grid.setRowStretch(6, 1)
+                grid.setRowStretch(7, 1)
         self._layout_method_cells()
 
     def _layout_method_cells(self):
@@ -1072,7 +1525,15 @@ class SetupView(QWidget):
         mode parameters in «Дополнительные параметры расчёта»."""
         per_row = 1 if self.mode == "narrow" else 3
         scope = getattr(self, "_scope", None) or self.model.state.scope
-        visible = [cell for cell in self._method_cells if "all" in self._cell_scopes[cell] or scope in self._cell_scopes[cell]]
+        st = self.model.state
+        if st.compare:  # a comparison has its own route choices: only the grid, R3 stopping and the DST path take part
+            own = {"r3"} & st.scopes
+            visible = [cell for cell in self._method_cells if "all" in self._cell_scopes[cell] or own & set(self._cell_scopes[cell])
+                       or ("r4" in st.scopes and self.transform.parent() is cell)]
+        else:
+            visible = [cell for cell in self._method_cells if "all" in self._cell_scopes[cell] or scope in self._cell_scopes[cell]]
+            if scope == "r4" and st.r4_mode == R4_NORMATIVE:  # one half-step: no number of half-steps is asked for
+                visible = [cell for cell in visible if cell is not self._half_steps_cells[1]]
         main = [cell for cell in visible if cell not in self._advanced_cells]
         advanced = [cell for cell in visible if cell in self._advanced_cells]
         for cell in self._method_cells:
@@ -1083,6 +1544,7 @@ class SetupView(QWidget):
         holder = r4_cell if scope == "r4" else main_cell
         holder.layout().insertWidget(1, self.half_steps)
         holder.layout().insertWidget(2, self.errors["half_steps"])
+        self.r4_effective.setVisible(scope == "r4" and not st.compare)
         for grid, cells in ((self.method_grid, main), (self.advanced_grid, advanced)):
             for i, cell in enumerate(cells):
                 r, col = divmod(i, per_row)

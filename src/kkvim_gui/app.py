@@ -19,7 +19,13 @@ Options:
                        expect_series_status, expect_d2_points; failure checks of the check harness only:
                        d2_command (argv of an unavailable D2 worker), kill_solver_point (k: kill the KK-VIM process of
                        series point k, an abnormal termination), stop_d2_point (k: press «Стоп» while D2 of point k
-                       runs); every process started is checked to be gone at the end ("processes_left")
+                       runs); every process started is checked to be gone at the end ("processes_left");
+                       CCCC N = 2-6 with half_steps 3...32 (D-075): optional cert_bits, cert_time_limit_s,
+                       cert_memory_limit_mb (the engineering parameters of the certificate, typed into the form);
+                       mode shear / nonlinear / vk: the model is chosen in «Настройка расчёта» and its embedded panel runs
+  --smoke-timeout S    with --smoke-test: time limit of the whole run (default 1800 s). An unexpected interface
+                       exception ends the run with exit code 3, the time limit with 2 (4 if the interface does not
+                       respond); smoke.json records why. No error dialog is shown in this mode
 Options for design review (do not change saved settings):
   --theme light|dark   start with this theme
   --state start|setup|running|finished
@@ -30,7 +36,10 @@ Qt options (for example -platform offscreen) are passed through to Qt.
 
 import argparse
 import json
+import os
+import signal
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -87,6 +96,10 @@ class GuiApplication:
         self.main_window.vkRequested.connect(self.open_vk)  # R10 / R12 (D-073, D-074): the separate large-deflection windows
         self.vk_windows = {}
         self.vk_workspace = {m: (None if protocol_dir is None else Path(protocol_dir) / m.lower()) for m in ("R10", "R12")}
+        self.main_window.femRequested.connect(self.open_fem)  # the independent FEM (Morley) window
+        self.fem_window = None
+        self.main_window.panel_factory = self.model_panel  # the model panels of «Настройка расчёта» (KK-VIM-GUI-USER-WORKFLOW-01)
+        self.model_panels = {}
         self.main_window.settingsRequested.connect(lambda: self.open_settings(self.main_window))
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
@@ -98,6 +111,8 @@ class GuiApplication:
         runs = self.main_window.runs
         series_id = getattr(run, "series_id", None)
         series = None if series_id is None else runs.get_series(series_id)
+        if series is not None and getattr(series, "kind", "load") == "approximations":
+            return None  # a comparison mixes N: never a load series of one run (its window is «Сравнение приближений VIM-N»)
         return None if series is None or series.active else series_data(series, runs)
 
     def open_analysis(self):
@@ -124,6 +139,10 @@ class GuiApplication:
 
         if nonlinear_package.is_package(folder):  # R11 (D-071): its own analysis window, never the linear one
             return self.open_nonlinear_package(folder)
+        from kkvim_gui.backend import fem_job
+
+        if fem_job.is_package(folder):  # a saved live FEM result: its own window (values read from the files)
+            return self.open_fem_package(folder)
         from kkvim_gui.backend import vk_package
 
         if vk_package.is_package(folder):  # R10 / R12 (D-073, D-074): their own analysis window, never the linear one
@@ -135,6 +154,39 @@ class GuiApplication:
             return None
         record = saved_run.saved_record(outcome, folder)
         return self._show(AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
+
+    def open_fem(self):
+        """«Независимый МКЭ (Морли)…»: the FEM-only input-and-run window (linear Kirchhoff-Love, SSSS and CCCC)."""
+        from kkvim_gui.main_window.fem_view import FemRunWindow
+
+        if self.fem_window is None:
+            self.fem_window = FemRunWindow(self.session)
+            self.fem_window.resultRequested.connect(self.open_fem_result)
+            self.fem_window.settingsRequested.connect(lambda: self.open_settings(self.fem_window))
+            self.fem_window.helpRequested.connect(self.help.open_search)
+            self.help.install(self.fem_window)
+        self.fem_window.show()
+        self.fem_window.raise_()
+        self.fem_window.activateWindow()
+        return self.fem_window
+
+    def open_fem_result(self, record):
+        """The window of one FEM record (computed in this session or read from a package)."""
+        from kkvim_gui.analysis.fem_view import FemResultWindow
+
+        return self._show(FemResultWindow(self.session, record))
+
+    def open_fem_package(self, folder):
+        from PySide6.QtWidgets import QMessageBox
+
+        from kkvim_gui.backend import fem_job
+
+        try:
+            record = fem_job.load_package(folder)
+        except (fem_job.PackageError, OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self.main_window, "Пакет МКЭ не открыт", f"Папка не открыта как пакет МКЭ: {exc}")
+            return None
+        return self.open_fem_result(record)
 
     def open_shear(self):
         """«Теории пластин (R8/R9)…»: the input-and-run window of Kirchhoff / Uflyand–Mindlin / Reddy (D-072)."""
@@ -152,6 +204,53 @@ class GuiApplication:
         self.shear_window.raise_()
         self.shear_window.activateWindow()
         return self.shear_window
+
+    def model_panel(self, key):
+        """The input-and-run panel of a model other than Kirchhoff–Love, embedded in «Настройка расчёта»: the existing window of
+        that model (its own input, process, progress, stop and analysis), used as a page; its results open as before."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QShortcut
+
+        panel = self.model_panels.get(key)
+        if panel is not None:
+            return panel
+        if key == "shear":
+            from kkvim_gui.main_window.shear_view import ShearRunWindow
+
+            panel = ShearRunWindow(self.session, self.shear_workspace)
+            panel.packageReady.connect(self.open_shear_package)
+            panel.kirchhoffReady.connect(self.open_saved)
+            panel.comparisonReady.connect(self.open_shear_comparison)
+            panel.theory.setEnabled(False)  # the theory is the model chosen in «Модель расчёта»
+            panel.theory.setToolTip("Теория выбирается в «Модель расчёта»")
+        elif key == "r11":
+            from kkvim_gui.main_window.nonlinear_view import NonlinearRunWindow
+
+            panel = NonlinearRunWindow(self.session, self.nonlinear_workspace)
+            panel.packageReady.connect(self.open_nonlinear_package)
+        elif key in ("r10", "r12"):
+            from kkvim_gui.main_window.vk_view import VKRunWindow
+
+            model = key.upper()
+            panel = VKRunWindow(self.session, model, self.vk_workspace[model])
+            panel.packageReady.connect(self.open_vk_package)
+        else:
+            return None
+        panel.setWindowFlags(Qt.WindowType.Widget)  # a page of the main window, not a separate window
+        from kkvim_gui.widgets.common import Note
+
+        notes = panel.findChildren(Note)
+        panel.banner_note = notes[0] if notes else None  # the long model note: collapsed under «Подробности модели»
+        if panel.banner_note is not None:
+            panel.banner_note.setVisible(False)
+        for shortcut in panel.findChildren(QShortcut):  # F5 of the main window runs the chosen model (no ambiguous shortcut)
+            shortcut.setEnabled(False)
+        from PySide6.QtWidgets import QFormLayout
+
+        for form in panel.findChildren(QFormLayout):  # a long label must not push its field out of the page
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.model_panels[key] = panel
+        return panel
 
     def open_shear_package(self, folder):
         """The analysis window of a saved R8/R9 package (values read from its files, nothing recomputed)."""
@@ -255,6 +354,11 @@ class GuiApplication:
         series = runs.get_series(series_id)
         if series is None or series.active:
             return None
+        if getattr(series, "kind", "load") == "approximations":  # GUI-VIM-N16-COMPARISON-01
+            from kkvim_gui.analysis.approximations import ApproximationWindow
+            from kkvim_gui.model.approximations import approximation_data
+
+            return self._show(ApproximationWindow(self.session, approximation_data(series, runs)))
         # the curves chosen for this series in «Результаты и сравнение» (its own snapshot): display only
         return self._show(SeriesWindow(self.session, series_data(series, runs), display=display_of(series.snapshot)))
 
@@ -270,6 +374,8 @@ class GuiApplication:
     def _show(self, window):
         if hasattr(window, "runRequested"):
             window.runRequested.connect(self.open_run)
+        if hasattr(window, "femRequested"):  # the comparison window: a live FEM record to its own window
+            window.femRequested.connect(self.open_fem_result)
         window.settingsRequested.connect(lambda: self.open_settings(window))
         window.helpRequested.connect(self.help.open_search)
         self.help.install(window)
@@ -298,7 +404,12 @@ def parse_args(argv):
     parser.add_argument("--protocol-dir", help="folder for run protocols")
     parser.add_argument("--smoke-test", metavar="DIR", help="run, analyse and save the default case, then exit")
     parser.add_argument("--smoke-case", metavar="FILE", help="with --smoke-test: JSON case typed into the form")
+    parser.add_argument("--smoke-timeout", metavar="SECONDS", type=float, default=SMOKE_TIMEOUT,
+                        help=f"with --smoke-test: time limit of the whole run (default {SMOKE_TIMEOUT:g} s)")
     return parser.parse_known_args(argv)
+
+
+SMOKE_TIMEOUT = 1800.0  # s: the longest case recorded so far took about 80 s
 
 
 def show_unexpected_error(exc_type, exc, tb):
@@ -311,17 +422,107 @@ def show_unexpected_error(exc_type, exc, tb):
                              f"Непредвиденная ошибка интерфейса. Расчёт и сохранённые файлы не изменены.\n\n{text}")
 
 
+def hard_exit(code):
+    """End this process at once with ``code`` (the smoke watchdog). On Windows the process is terminated by the system, without
+    the unloading of the Qt libraries that ``os._exit`` from another thread would start while the interface thread runs."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
+    os._exit(code)
+
+
+class SmokeGuard:
+    """--smoke-test runs unattended: an unexpected exception of the interface or an overrun ends the run with a non-zero exit
+    code and a smoke.json that says why — never a dialog that waits for a click (the interactive ``show_unexpected_error``).
+
+    Exit codes: 3 an unexpected exception (also during the start of the application); 2 the time limit, handled in the
+    interface (also while a modal dialog is open: ``QApplication.exit`` ends every event loop); 4 the time limit plus
+    ``GRACE`` seconds with the interface not responding: the processes of the check are killed and the process ends at once."""
+
+    GRACE = 60.0
+
+    def __init__(self, folder, timeout):
+        self.folder, self.timeout = Path(folder), float(timeout)
+        self.smoke, self.code, self.exceptions = None, 0, []
+        self.done = threading.Event()
+
+    def attach(self, smoke):
+        self.smoke = smoke
+
+    def _write(self, record):
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            (self.folder / "smoke.json").write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        except Exception:  # noqa: BLE001 - nothing more can be reported; the exit code still says it failed
+            pass
+
+    def excepthook(self, exc_type, exc, tb):
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        try:
+            if sys.stderr is not None:
+                sys.stderr.write(text)
+            self.code = 3
+            self.exceptions.append(text)
+            if self.smoke is not None:
+                self.smoke.fail(text)
+            else:  # before the check began (the start of the application)
+                self._write({"stage": "startup", "exit_code": 3, "result": "unexpected interface exception", "exceptions": self.exceptions})
+                if QApplication.instance() is not None:
+                    QApplication.instance().exit(3)
+        except Exception:  # noqa: BLE001 - the handler itself failed: end now rather than hang
+            hard_exit(3)
+
+    def start(self):
+        """The time limit of the whole run: in the interface first, then, if it does not respond, from a separate thread."""
+        QTimer.singleShot(int(self.timeout * 1000), self._soft_timeout)
+        threading.Thread(target=self._hard_timeout, name="kkvim-smoke-watchdog", daemon=True).start()
+
+    def _soft_timeout(self):
+        if self.smoke is not None:
+            self.smoke._finish(2, f"timeout: the smoke run exceeded {self.timeout:g} s")
+        else:
+            self._write({"stage": "startup", "exit_code": 2, "result": f"timeout: the start exceeded {self.timeout:g} s"})
+            QApplication.instance().exit(2)
+
+    def _hard_timeout(self):
+        if self.done.wait(self.timeout + self.GRACE):
+            return
+        record = dict(self.smoke.report) if self.smoke is not None else {"stage": "startup"}
+        record.update(exit_code=4, result=f"timeout: the interface did not respond {self.timeout + self.GRACE:g} s after the start; "
+                                          "the processes of the check were killed")
+        killed = []
+        try:
+            for pid in (self.smoke.owned_pids() if self.smoke is not None else []):
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    killed.append(pid)
+                except OSError:
+                    pass
+        except Exception:  # noqa: BLE001 - the list of processes is not available; the exit is still forced
+            record["kill_error"] = traceback.format_exc()
+        record["killed_pids"] = killed
+        self._write(record)
+        hard_exit(4)
+
+
 class SmokeTest:
     """--smoke-test: the user workflow of the installed application, driven through its own windows."""
 
     TIMEOUT = 600.0
 
-    def __init__(self, gui, app, folder, case=None):
+    def __init__(self, gui, app, folder, case=None, guard=None):
         self.gui, self.app, self.folder = gui, app, Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.t0 = time.monotonic()
         self.case = case
         self.report = {"stage": "start", "case": case}
+        self.finished, self.panel = False, None
+        if guard is not None:
+            guard.attach(self)
         self.timer = QTimer()
         self.timer.setInterval(100)
         self.timer.timeout.connect(self._poll)
@@ -448,7 +649,7 @@ class SmokeTest:
         window.grab().save(str(self.folder / "screen_series.png"))
         kx, ky, nx, ny = window.tab.figure.curves()
         dx, dy = window.tab.figure.d2_curve()
-        cycle_curves = {f"VIM-{k}": dict(zip(("q_kPa", "w_mm"), window.tab.figure.cycle_curve(k), strict=True))
+        cycle_curves = {f"cycle_{k}": dict(zip(("q_kPa", "w_mm"), window.tab.figure.cycle_curve(k), strict=True))
                         for k in window.tab.figure.cycle_items}
         paths = window.tab.save(self.folder)
         data = series_data(series, main.runs)
@@ -657,7 +858,7 @@ class SmokeTest:
         self.report["report_source_unchanged"] = manifest["source_data"]["unchanged"]
 
     def _cycles(self, window):
-        """Open «Циклы VIM-1–3» as a user would: screenshots with every state and with VIM-2 hidden, the shown table."""
+        """Open «Циклы 1–3» as a user would: screenshots with every state and with Цикл 2 hidden, the shown table."""
         tab = window.cycles
         window.tabs.setCurrentWidget(tab)
         QApplication.processEvents()
@@ -697,20 +898,45 @@ class SmokeTest:
 
     # --- R8/R9 (D-072): the plate theories through their own windows ------------------------------------------------------------
 
-    def _start_shear(self):
+    def _open_model(self, key, inputs, workspace):
+        """The user's way to a model other than Kirchhoff–Love (KK-VIM-GUI-USER-WORKFLOW-01): «Новый расчёт» on the start page,
+        the model in «Модель расчёта» of «Настройка расчёта», then its input in the panel embedded there. Returns that panel."""
         main = self.gui.main_window
         self._shot(main, "screen_start.png")
-        main.start_view.shear_button.click()  # the user's «Модель расчёта» → «Уфлянд–Миндлин (R8), Редди (R9)…»
+        main.start_view.new_button.click()  # «+  Новый расчёт»
         QApplication.processEvents()
-        w = self.gui.shear_window
-        w.workspace = self.folder / "shear_runs"
+        combo = main.setup_view.model_combo
+        index = combo.findData(key)
+        if main.state != "setup" or index < 0 or not combo.isEnabled():
+            raise RuntimeError(f"the model {key!r} cannot be chosen in «Настройка расчёта» (state {main.state!r})")
+        combo.setCurrentIndex(index)  # «Модель расчёта»
+        QApplication.processEvents()
+        panel = main.setup_view.current_panel()
+        if panel is None or main.setup_view.pages.currentWidget() is not panel:
+            raise RuntimeError(f"the panel of the model {key!r} is not shown in «Настройка расчёта»")
+        panel.workspace = workspace
+        panel.set_inputs(inputs)
+        QApplication.processEvents()
+        self.panel = panel
+        return panel
+
+    def _run_panel(self, panel, comparison=False):
+        """The run of the chosen model: «Выполнить расчёт» of «Настройка расчёта» (or the panel's «Сравнить три теории»)."""
+        main = self.gui.main_window
+        (panel.compare_button if comparison else main.setup_view.run_button).click()
+        QApplication.processEvents()
+        return panel.job
+
+    def _start_shear(self):
+        inputs = dict(self.case.get("inputs", {}))
+        theory = inputs.pop("theory", "fsdt")  # the theory is the model chosen in «Модель расчёта»
         self.gui.shear_workspace = self.folder / "shear_work"
-        w.set_inputs(self.case.get("inputs", {}))
-        QApplication.processEvents()
+        w = self._open_model(theory, inputs, self.folder / "shear_runs")
         tag = self.case.get("tag", "shear")
-        self._shot(w, f"screen_{tag}_input.png")
-        self.report.update(installation=installation_record(), mode="shear", shear_inputs=w.inputs(), theory=w.theory.currentData())
-        job = w.start_comparison() if self.case.get("comparison") else w.start()
+        self._shot(self.gui.main_window, f"screen_{tag}_input.png")
+        self.report.update(installation=installation_record(), mode="shear", model=theory, shear_inputs=w.inputs(),
+                           theory=w.theory.currentData())
+        job = self._run_panel(w, comparison=bool(self.case.get("comparison")))
         if job is None:
             return self._finish(1, "the R8/R9 run did not start: " + w.state.text())
         self.shear_jobs = [job]
@@ -721,7 +947,7 @@ class SmokeTest:
         return job
 
     def _poll_shear(self):
-        w = self.gui.shear_window
+        w = self.panel
         cancel_after = self.case.get("cancel_after_events")
         if w.job is not None:
             if w.job not in self.shear_jobs:
@@ -741,7 +967,7 @@ class SmokeTest:
     def _after_shear(self):
         import hashlib
 
-        w, case = self.gui.shear_window, self.case
+        w, case = self.panel, self.case
         tag = case.get("tag", "shear")
         expect = case.get("expect", {})
         rec = w.record
@@ -809,7 +1035,7 @@ class SmokeTest:
 
     def _wait_for(self, condition, seconds=600.0):
         t0 = time.monotonic()
-        while not condition() and time.monotonic() - t0 < seconds:
+        while not condition() and time.monotonic() - t0 < seconds and not self.finished:  # the run ended (timeout): stop waiting
             QApplication.processEvents()
             time.sleep(0.05)
         return condition()
@@ -817,18 +1043,11 @@ class SmokeTest:
     # --- R11 (D-071): the nonlinear workflow through its own windows --------------------------------------------------------------
 
     def _start_nonlinear(self):
-        main = self.gui.main_window
-        self._shot(main, "screen_start.png")
-        main.start_view.nonlinear_button.click()  # the user's «Физическая нелинейность (R11)…»
-        QApplication.processEvents()
-        w = self.gui.nonlinear_window
-        w.workspace = self.folder / "r11_runs"
         self.gui.nonlinear_workspace = self.folder / "r11_work"  # the reference files of the analysis windows
-        w.set_inputs(self.case.get("inputs", {}))
-        QApplication.processEvents()
-        self._shot(w, "screen_r11_input.png")
-        self.report.update(installation=installation_record(), mode="nonlinear", r11_inputs=w.inputs())
-        job = w.start()
+        w = self._open_model("r11", self.case.get("inputs", {}), self.folder / "r11_runs")
+        self._shot(self.gui.main_window, "screen_r11_input.png")
+        self.report.update(installation=installation_record(), mode="nonlinear", model="r11", r11_inputs=w.inputs())
+        job = self._run_panel(w)
         if job is None:
             return self._finish(1, "the R11 run did not start: " + w.state.text())
         self.r11_jobs = [job]
@@ -839,7 +1058,7 @@ class SmokeTest:
         return job
 
     def _poll_nonlinear(self):
-        w = self.gui.nonlinear_window
+        w = self.panel
         cancel_after = self.case.get("cancel_after_events")
         if w.job is not None:
             if cancel_after is not None and len(w.job.events) >= cancel_after:
@@ -857,7 +1076,7 @@ class SmokeTest:
     def _after_nonlinear(self):
         import hashlib
 
-        w, case = self.gui.nonlinear_window, self.case
+        w, case = self.panel, self.case
         expect = case.get("expect", {})
         rec = w.record
         out = {"state": rec["state"], "exit_code": rec["exit_code"], "events": len(rec["events"]), "wall_s": round(rec["wall_s"], 2),
@@ -923,17 +1142,13 @@ class SmokeTest:
         main = self.gui.main_window
         model = self.case.get("model", "R10")
         tag = self.case.get("tag", model.lower())
-        self._shot(main, "screen_start.png")
-        (main.start_view.geometric_button if model == "R10" else main.start_view.combined_button).click()  # the user's «Модель расчёта»
-        QApplication.processEvents()
-        w = self.gui.vk_windows[model]
-        w.workspace = self.folder / f"{model.lower()}_runs"
+        if model not in ("R10", "R12"):
+            raise ValueError(f"smoke case: model {model!r} is not R10 or R12")
         self.gui.vk_workspace[model] = self.folder / f"{model.lower()}_work"
-        w.set_inputs(self.case.get("inputs", {}))
-        QApplication.processEvents()
-        self._shot(w, f"screen_{tag}_input.png")
+        w = self._open_model(model.lower(), self.case.get("inputs", {}), self.folder / f"{model.lower()}_runs")
+        self._shot(main, f"screen_{tag}_input.png")
         self.report.update(installation=installation_record(), mode="vk", model=model, vk_inputs=w.inputs())
-        job = w.start()
+        job = self._run_panel(w)
         if job is None:
             return self._finish(1, f"the {model} run did not start: " + w.state.text())
         self.vk_jobs = [job]
@@ -945,7 +1160,7 @@ class SmokeTest:
 
     def _poll_vk(self):
         model = self.case.get("model", "R10")
-        w = self.gui.vk_windows[model]
+        w = self.panel
         cancel_after = self.case.get("cancel_after_events")
         if w.job is not None:
             if cancel_after is not None and len(w.job.events) >= cancel_after:
@@ -965,7 +1180,7 @@ class SmokeTest:
 
         model, case = self.case.get("model", "R10"), self.case
         tag = case.get("tag", model.lower())
-        w = self.gui.vk_windows[model]
+        w = self.panel
         expect = case.get("expect", {})
         rec = w.record
         out = {"state": rec["state"], "exit_code": rec["exit_code"], "events": len(rec["events"]), "wall_s": round(rec["wall_s"], 2),
@@ -1023,19 +1238,50 @@ class SmokeTest:
         ok = all(checks.values())
         self._finish(0 if ok else 1, "ok" if ok else f"{model} checks failed: {[k for k, v in checks.items() if not v]}")
 
-    def _finish(self, code, text):
-        self.report.update(exit_code=code, result=text, seconds=round(time.monotonic() - self.t0, 2))
-        (self.folder / "smoke.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2),
+    def _write_report(self):
+        (self.folder / "smoke.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2, default=str),
                                                 encoding="utf-8")
-        for window in list(self.gui.analysis_windows):
-            window.close()
-        if self.gui.shear_window is not None:  # R8/R9: closing stops a running calculation (no process left)
-            self.gui.shear_window.close()
-        if self.gui.nonlinear_window is not None:  # R11: closing stops a running calculation (no process left)
-            self.gui.nonlinear_window.close()
-        for window in self.gui.vk_windows.values():  # R10 / R12: closing stops a running calculation (no process left)
-            window.close()
-        self.gui.main_window.runs.shutdown()
+
+    def fail(self, text):
+        """An unexpected exception of the interface (``SmokeGuard.excepthook``): recorded, the run ends with code 3."""
+        self.report.setdefault("exceptions", []).append(text)
+        if not self.finished:
+            return self._finish(3, "unexpected interface exception: " + text.strip().splitlines()[-1])
+        self.report.update(exit_code=3, result="unexpected interface exception after the end of the check")
+        self._write_report()
+        self.app.exit(3)
+
+    def owned_pids(self):
+        """pids of every process this check started that is still alive: KK-VIM runs, D2, and the jobs of the model panels."""
+        pids = [pid for _, pid in self.processes_left()]
+        for job in [*getattr(self, "shear_jobs", []), *getattr(self, "r11_jobs", []), *getattr(self, "vk_jobs", []),
+                    *[getattr(p, "job", None) for p in self.gui.model_panels.values()]]:
+            process = getattr(job, "_process", None)
+            if process is not None and process.poll() is None:
+                pids.append(process.pid)
+        return sorted(set(pids))
+
+    def _finish(self, code, text):
+        """The end of the check (once): smoke.json, every window and process of the check closed, exit code."""
+        if self.finished:
+            return
+        self.finished = True
+        self.report.update(exit_code=code, result=text, seconds=round(time.monotonic() - self.t0, 2))
+        self._write_report()
+        problems = []
+        closers = [w.close for w in list(self.gui.analysis_windows)]
+        closers += [p.close for p in self.gui.model_panels.values()]  # the panels: closing stops a running calculation
+        closers += [w.close for w in (self.gui.shear_window, self.gui.nonlinear_window, *self.gui.vk_windows.values()) if w]
+        closers.append(self.gui.main_window.runs.shutdown)
+        for close in closers:
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - one failing window must not keep the others or the process alive
+                problems.append(traceback.format_exc())
+        if problems:
+            code = code or 3
+            self.report.update(exit_code=code, cleanup_errors=problems)
+            self._write_report()
         self.app.exit(code)
 
 
@@ -1076,9 +1322,15 @@ def type_case(model, case):
         model.set_text("q_series", "; ".join(repr(float(q)) for q in case["series"]))
     if case["supports"] == "CCCC":
         model.set_choice(cccc_half_steps=int(case["half_steps"]))
+        for key, kind in (("cert_bits", int), ("cert_time_limit_s", float), ("cert_memory_limit_mb", float)):
+            if key in case:  # the certificate parameters of D-075.2, only if the case sets them
+                model.set_choice(**{key: kind(case[key])})
         if "d2" in case:
             model.set_choice(with_d2=bool(case["d2"]))
-    elif "half_steps" in case:
+    else:
+        if "fd" in case:  # SSSS: the full discrete solution of Pi_h (KK-VIM-LIVE-LINEAR-COMPARISON-01)
+            model.set_choice(with_fd_ssss=bool(case["fd"]))
+    if case["supports"] != "CCCC" and "half_steps" in case:
         model.set_text("half_steps", str(case["half_steps"]))
         if int(case["N"]) >= 4:
             model.set_choice(ssss_research=bool(case.get("ssss_research", False)))
@@ -1116,15 +1368,29 @@ def main(argv=None):
     else:
         session.apply_theme()
     protocol_dir = args.protocol_dir or default_protocol_dir()
-    sys.excepthook = show_unexpected_error
-    gui = GuiApplication(session, dev=args.dev, demo=args.demo, protocol_dir=None if args.demo else protocol_dir)
-    gui.main_window.confirm_close = not args.smoke_test  # unsaved project changes: ask before closing (P2.3)
-    gui.main_window.set_state(args.state)
-    gui.main_window.show()
-    if args.analysis:
-        gui.open_analysis()
-    if args.smoke_test:
-        case = json.loads(Path(args.smoke_case).read_text(encoding="utf-8")) if args.smoke_case else None
-        smoke = SmokeTest(gui, app, args.smoke_test, case)
-        QTimer.singleShot(500, smoke.start)
-    return app.exec()
+    guard = SmokeGuard(args.smoke_test, args.smoke_timeout) if args.smoke_test else None
+    sys.excepthook = guard.excepthook if guard is not None else show_unexpected_error  # unattended: no dialog
+    if guard is not None:
+        guard.start()
+    try:
+        gui = GuiApplication(session, dev=args.dev, demo=args.demo, protocol_dir=None if args.demo else protocol_dir)
+        gui.main_window.confirm_close = not args.smoke_test  # unsaved project changes: ask before closing (P2.3)
+        gui.main_window.set_state(args.state)
+        gui.main_window.show()
+        if args.analysis:
+            gui.open_analysis()
+        if guard is not None:
+            case = json.loads(Path(args.smoke_case).read_text(encoding="utf-8")) if args.smoke_case else None
+            smoke = SmokeTest(gui, app, args.smoke_test, case, guard)
+            QTimer.singleShot(500, smoke.start)
+    except Exception:
+        if guard is None:
+            raise
+        guard.excepthook(*sys.exc_info())
+        guard.done.set()
+        return 3
+    code = app.exec()
+    if guard is not None:
+        guard.done.set()
+        code = code or guard.code
+    return code

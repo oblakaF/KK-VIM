@@ -559,12 +559,24 @@ def test_r4_failures_are_never_success(monkeypatch):
 
 
 def test_crash_of_the_computing_process_is_an_error_message():
-    request = RunRequest(entered=(), **PLATE, n_x=24, n_y=24, N=2, transform="xyz", half_steps=5)
-    p = process.SolverProcess(request)  # a request the form cannot build: the process crashes inside kkvim
+    # Not a RunRequest at all: the body of the computing process fails with an unexpected exception (a crash, not an input).
+    p = process.SolverProcess(SimpleNamespace(route="ssss_r4"))
     t0 = time.monotonic()
     while p.poll() is None and time.monotonic() - t0 < 60:
         time.sleep(0.05)
     assert p.message[0] == process.CRASH and "Traceback" in p.message[1]
+    p.terminate()
+
+
+def test_unknown_transform_is_refused_before_the_solver():
+    """External audit MEDIUM-03: a transform outside the solver's own set (run_coupled) is an input refusal of check_request,
+    no longer an exception inside kkvim (this request was the crash case of the test above before the audit)."""
+    request = RunRequest(entered=(), **PLATE, n_x=24, n_y=24, N=2, transform="xyz", half_steps=5)
+    p = process.SolverProcess(request)
+    t0 = time.monotonic()
+    while p.poll() is None and time.monotonic() - t0 < 60:
+        time.sleep(0.05)
+    assert p.message[0] == process.INPUT and "преобразование" in p.message[1]
     p.terminate()
 
 
@@ -707,20 +719,19 @@ def _run_and_wait(qtbot, window, timeout=180_000):
 def test_qt_research_switch_is_explicit_and_reset_by_N(window):
     view = window.setup_view
     _type_case(view, {**PLATE, "n_x": 24, "n_y": 24}, 2)
-    assert not view.research.isChecked() and not view.research_rule.isEnabled()
+    assert view.r4_mode.currentData() == R4_NORMATIVE  # one explicit mode choice (KK-VIM-GUI-USER-WORKFLOW-01)
     assert window.setup_model.state.r4_mode == R4_NORMATIVE
-    view.research.setChecked(True)
-    assert window.setup_model.state.r4_mode == R4_RESEARCH_STOP and view.research_rule.isEnabled()
-    view.research_rule.setCurrentIndex(1)
+    view.r4_mode.setCurrentIndex(1)
+    assert window.setup_model.state.r4_mode == R4_RESEARCH_STOP
+    view.r4_mode.setCurrentIndex(2)
     assert window.setup_model.state.r4_mode == R4_RESEARCH_FIXED
     from kkvim_gui.model.setup_state import N_VALUES
 
     view.N.setCurrentIndex(N_VALUES.index(3))
-    assert not view.research.isChecked() and window.setup_model.state.r4_mode == R4_NORMATIVE
-    assert not view.research_rule.isEnabled()
+    assert view.r4_mode.currentData() == R4_NORMATIVE and window.setup_model.state.r4_mode == R4_NORMATIVE
     view.N.setCurrentIndex(N_VALUES.index(1))
     view.N.setCurrentIndex(N_VALUES.index(2))
-    assert not view.research.isChecked() and to_request(window.setup_model.state).research_mode is False
+    assert view.r4_mode.currentData() == R4_NORMATIVE and to_request(window.setup_model.state).research_mode is False
 
 
 @needs_qt
@@ -739,7 +750,7 @@ def test_qt_real_run_r4_research_matches_the_control_case_and_exports(window, qt
     c = control()["cases"]["r4_n2_research"]
     view = window.setup_view
     _type_case(view, c["input"], 2, half_steps=100)
-    view.research.setChecked(True)  # explicit research choice, stop on stabilization
+    view.r4_mode.setCurrentIndex(1)  # explicit research choice, stop on stabilization
     run = _run_and_wait(qtbot, window)
     assert run.status == "finished" and run.outcome.status == c["expected_status"] and run.s == c["half_steps_done"]
     assert run.outcome.request.research_mode is True and run.outcome.request.stop_on_stabilization is True
@@ -789,8 +800,7 @@ def test_qt_input_rejected_by_kkvim_is_not_computed(window, qtbot):
 def test_qt_stop_terminates_the_real_process(window, qtbot):
     view = window.setup_view
     _type_case(view, {**PLATE, "n_x": 1000, "n_y": 1000}, 3, half_steps=100)
-    view.research.setChecked(True)
-    view.research_rule.setCurrentIndex(1)  # fixed number of half-steps: a long run
+    view.r4_mode.setCurrentIndex(2)  # fixed number of half-steps: a long run
     from PySide6.QtCore import Qt
 
     qtbot.mouseClick(view.run_button, Qt.MouseButton.LeftButton)
@@ -1062,7 +1072,7 @@ def test_real_application_opens_the_analysis_of_the_run_from_the_run_view(qtbot,
         _type_case(main.setup_view, c["input"], c["spec"]["N"], c["input"].get("transform", "fft"),
                    c["input"].get("half_steps"))
         if research:
-            main.setup_view.research.setChecked(True)
+            main.setup_view.r4_mode.setCurrentIndex(1)
         run = _run_and_wait(qtbot, main)
         assert run.status == "finished" and run.outcome.status == c["expected_status"]
         assert main.run_view.analysis_button.isEnabled()

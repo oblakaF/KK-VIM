@@ -12,7 +12,7 @@ A load series is several real runs, so it is saved as its own package, never dis
   reference and the SHA256 of every file of the package;
 - the graph (PNG), drawn by the interface (``render``);
 - ``load_series_vim_cycles.csv`` (GUI-VIM-CYCLES-123-01, routes that record the centre per half-step): for every run
-  of the series the states s = 1 and VIM-1 … VIM-3 (s = 2, 4, 6) from that run's stored history, with the reference of
+  of the series the states s = 1 and Цикл 1 … Цикл 3 (s = 2, 4, 6) from that run's stored history, with the reference of
   its q (``backend.vim_cycles``); its SHA256 is in the manifest like every file of the package.
 
 The folder must be new or empty (``export.new_folder``): an existing package is never overwritten.

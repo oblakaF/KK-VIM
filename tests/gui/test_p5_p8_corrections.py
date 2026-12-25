@@ -101,7 +101,7 @@ def test_numeric_cells_are_recognised(text):
     assert is_number(text)
 
 
-@pytest.mark.parametrize("text", ["VIM-1", "s = 2", "да", "—", "1.2.3", "неполный цикл: только Y¹; не VIM-1", "Navier"])
+@pytest.mark.parametrize("text", ["VIM-1", "s = 2", "да", "—", "1.2.3", "неполный цикл: только Y¹; не Цикл 1", "Цикл 1", "Navier"])
 def test_texts_are_not_numbers(text):
     assert not is_number(text)
 

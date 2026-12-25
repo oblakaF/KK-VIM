@@ -85,6 +85,18 @@ class RunOutcome:
     decisions: tuple = ()  # decisions that authorize the route
     limitations: tuple = ()  # limits of the route, shown in the run screen, the analysis and the report
     timing: dict = field(default_factory=dict)  # seconds inside the computing process (backend.process: import_s, solver_s)
+    # CCCC N = 2-6, K >= 3 (D-075): {"document": the certificate record written by kkvim (cli_cccc_n23.certificate_document) or
+    # None if s >= 3 was never opened, "timing": binary64 and certificate seconds measured separately, "summary": short values}
+    certificate: dict | None = None
+    # A result read back from a saved folder (backend.saved_run): {"state": "verified" | "legacy" | "cli", "text", "folder"} — the
+    # digests of a new package were checked, or the folder has none (a package written before them, a CLI folder) and only its
+    # content was checked. None for a run of this session.
+    source_integrity: dict | None = None
+    # The binary64 values the run used for D and the normalization (kkvim_adapter.QUANTITY_KEYS: t**3, nu**2, a**4 of the
+    # writing platform, D, the factor S and its convention). Set for a fresh run (kkvim_adapter.with_quantities) and kept
+    # from a saved folder, so that a re-saved result records the values of the platform that computed its field, never a
+    # recomputation. None where not recorded (a demo, a run without D).
+    quantities: dict | None = None
 
     def __post_init__(self):
         if self.field_role is not None and self.field_role not in FIELD_ROLES:

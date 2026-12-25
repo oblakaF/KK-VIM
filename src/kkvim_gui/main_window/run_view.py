@@ -242,7 +242,12 @@ class RunView(QWidget):
         series = None if run.series_id is None else self.runs.get_series(run.series_id)
         if series is None or run.run_id not in series.run_ids:
             return ""
-        return f" · серия {series.series_id}, точка {series.run_ids.index(run.run_id) + 1} из {len(series.requests)}"
+        what = "сравнение VIM-N" if getattr(series, "kind", "load") == "approximations" else "серия"
+        fem = ""
+        if getattr(series, "fem", None):  # the live FEM of a comparison: its state per load, never a value invented
+            states = [r.get("state") for r in series.fem.values()]
+            fem = (" · МКЭ: " + ("вычисляется" if "pending" in states else f"рассчитан {states.count('ok')} из {len(states)}"))
+        return f" · {what} {series.series_id}, точка {series.run_ids.index(run.run_id) + 1} из {len(series.requests)}{fem}"
 
     def _fill_row(self, row, run):
         elapsed = format_duration(self.runs.elapsed(run))
@@ -324,7 +329,9 @@ class RunView(QWidget):
         has = run is not None
         for w in (self.status_run, self.status_stop, self.status_accept, self.summary_text):
             w.setVisible(has)
-        self.stop_button.setVisible(has and run.active)
+        fem_series = self.runs.get_series(run.series_id) if has and run.series_id is not None else None
+        fem_stage = fem_series is not None and fem_series.active and fem_series.stage == "fem"  # the live FEM of a comparison
+        self.stop_button.setVisible(has and (run.active or fem_stage))
         diagnostic = has and run.has_diagnostic_field
         self.analysis_button.setVisible(has and (run.status == "finished" or diagnostic))
         self.analysis_button.setEnabled(has and (run.has_results or diagnostic))
@@ -333,6 +340,8 @@ class RunView(QWidget):
         self.export_button.setVisible(has and run.outcome is not None)
         series = self.selected_series() if has else None
         self.series_button.setVisible(series is not None)
+        comparison = series is not None and getattr(series, "kind", "load") == "approximations"
+        self.series_button.setText("Сравнение приближений VIM-N…" if comparison else "Нагрузка — прогиб…")
         self.series_button.setEnabled(series is not None and not series.active)
         outcome = run.outcome if has else None
         if has and run.is_demo:
@@ -380,7 +389,9 @@ class RunView(QWidget):
         d["Серия нагрузок"].setVisible(series is not None)
         if series is not None:
             d["Серия нагрузок"].setText(f"№ {series.series_id}: q = " + "; ".join(f"{q!r}" for q in series.loads)
-                                        + f" Pa — {SERIES_STATUS_TEXT[series.status].lower()}")
+                                        + (f" Pa; приближения: {', '.join(f'VIM-{n}' for n in series.approximations)}"
+                                           if getattr(series, "kind", "load") == "approximations" else " Pa")
+                                        + f" — {SERIES_STATUS_TEXT[series.status].lower()}")
         d["Эталон Навье"].setText(self.navier_text(run))
         cccc = run.request is not None and run.request.supports == "CCCC"
         self.d2_label.setVisible(cccc)

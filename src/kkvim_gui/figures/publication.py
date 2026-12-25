@@ -105,7 +105,7 @@ class XYSpec:
     ref_lines: tuple = ()
     log_y: bool = False
     invert_y: bool = False
-    x_ticks: tuple | None = None  # ((value, text), …): named ticks (e.g. VIM-k)
+    x_ticks: tuple | None = None  # ((value, text), …): named ticks (e.g. Цикл k)
     x_range: tuple | None = None
     y_range: tuple | None = None
     marks: tuple = ()  # research / provisional / diagnostic marks of the result, figure language
