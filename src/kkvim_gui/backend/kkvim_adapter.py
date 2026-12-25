@@ -36,6 +36,8 @@ taken from the scaled research route for SSSS N = 4-6 and from ``dimensionless_f
 
 import dataclasses
 import math
+from fractions import Fraction
+from itertools import product
 import platform
 from importlib import metadata
 
@@ -389,6 +391,11 @@ QUANTITY_KEYS = ("t_cubed", "nu_squared", "a_fourth", "D", "scale")
 QUANTITIES_ROLE = ("binary64 values the writer used: t_cubed = t**3, nu_squared = nu**2, a_fourth = a**4 (pow() of the writing "
                    "platform), D = (E*t_cubed)/(12.0*(1.0 - nu_squared)), scale S as in 'convention'. A reader checks D, S and "
                    "the field from them by + - * / only (portable); it does not recompute pow().")
+QUANTITIES_ROLE_ENVELOPE = ("binary64 values reconstructed on reopening a package or CLI folder that did not record them (Q-120): "
+                            "t_cubed, nu_squared, a_fourth are each RD or RU of the exact power of the binary64 input, and this "
+                            "one combination reproduces the saved D and the complete field exactly; D and scale as in "
+                            "QUANTITIES_ROLE. Consistency within the rounding envelope, not an accuracy guarantee of any pow().")
+ENVELOPE_POWERS = (("t_cubed", "t³", 3), ("nu_squared", "ν²", 2), ("a_fourth", "a⁴", 4))
 
 
 def powers(t: float, nu: float, a: float) -> tuple[float, float, float]:
@@ -465,6 +472,52 @@ def quantities_problem(quantities: dict, E: float, q: float, w=None, w_bar=None,
     return None
 
 
+# ---- Q-120 (owner decision, saved-result consistency only): the RD/RU envelope of the three integer powers --------------
+def power_bounds(x: float, n: int) -> tuple[float, ...]:
+    """(RD, RU): the adjacent binary64 values enclosing the exact rational x**n of the binary64 x (Fraction, no rounding);
+    one value if x**n is representable; finite values only. Not "the correctly rounded value and its two neighbours": the
+    nearest binary64 is one of RD, RU, the other is the next binary64 on the other side of the exact value."""
+    exact = Fraction(x) ** n
+    try:
+        nearest = float(exact)  # int / int: correctly rounded
+    except OverflowError:
+        return ()
+    if not math.isfinite(nearest):
+        return ()
+    if Fraction(nearest) == exact:
+        return (nearest,)
+    other = math.nextafter(nearest, math.inf) if Fraction(nearest) < exact else math.nextafter(nearest, -math.inf)
+    bounds = tuple(sorted(v for v in (nearest, other) if math.isfinite(v)))
+    return bounds
+
+
+def envelope_problem(quantities: dict, t: float, nu: float, a: float) -> str | None:
+    """Why a recorded t³, ν² or a⁴ is not RD or RU of the exact power of its binary64 input (Q-120), or None."""
+    for (key, label, n), x in zip(ENVELOPE_POWERS, (t, nu, a)):
+        bounds = power_bounds(x, n)
+        if quantities.get(key) not in bounds:
+            return (f"записанное {label} = {quantities.get(key)!r} не является ни RD, ни RU точного значения "
+                    f"{x!r}^{n} (границы binary64: {', '.join(map(repr, bounds)) or 'нет конечных'}; критерий Q-120)")
+    return None
+
+
+def envelope_quantities(route: str, t: float, E: float, nu: float, a: float, q: float, cell_scaled_r4: bool = False) -> list[dict]:
+    """Q-120: every combination (at most 2**3 = 8) of RD/RU of t**3, nu**2, a**4 with its D and S by the route arithmetic
+    (``stiffness_from``, ``scale_from``: the operation order of the solvers); finite combinations only, in RD-first order."""
+    convention = convention_of(route, cell_scaled_r4)
+    found = []
+    for t3, nu2, a4 in product(power_bounds(t, 3), power_bounds(nu, 2), power_bounds(a, 4)):
+        try:
+            D = stiffness_from(E, t3, nu2)
+            S = scale_from(convention, q, a4, D)
+        except (OverflowError, ZeroDivisionError):
+            continue
+        if math.isfinite(D) and math.isfinite(S):
+            found.append({"t_cubed": t3, "nu_squared": nu2, "a_fourth": a4, "D": D, "scale": S, "convention": convention,
+                          "role": QUANTITIES_ROLE_ENVELOPE})
+    return found
+
+
 def with_quantities(outcome: RunOutcome) -> RunOutcome:
     """A fresh outcome with the binary64 quantities of its own run (``powers`` in this process: the values of the solver,
     which evaluated the same pow() here); None where they do not reproduce its D and field exactly (then nothing is recorded)."""
@@ -472,7 +525,8 @@ def with_quantities(outcome: RunOutcome) -> RunOutcome:
     if outcome.D is None or r is None:
         return outcome
     local = local_quantities(outcome.route or r.route, r.t, r.E, r.nu, r.a, r.q)
-    if local is None or quantities_problem(local, r.E, r.q, outcome.w, outcome.w_bar, outcome.D):
+    if local is None or quantities_problem(local, r.E, r.q, outcome.w, outcome.w_bar, outcome.D) \
+            or envelope_problem(local, r.t, r.nu, r.a):  # a pow() outside RD/RU is not recorded (Q-120 would refuse it)
         return outcome
     return dataclasses.replace(outcome, quantities=local)
 

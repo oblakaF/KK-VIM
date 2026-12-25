@@ -8,12 +8,16 @@ Step 2: copy packages.zip and expected.json to platform B as BINARY files (no te
 Step 3, on platform B:   python scripts/saved_result_transfer_check.py read packages.zip expected.json
     extracts to a temporary folder, compares every byte with expected.json, opens each package with saved_run.load and checks
     the field, request, status, role, certificate summary and quantities; reports whether B's pow() agrees with A's.
+    Also in the archive: every package as the earlier format wrote it (CASE__legacy: no digests, no quantities) and CLI
+    folders of the same inputs (cli_*): both are checked by the Q-120 RD/RU criterion on B, and the combination B finds
+    must be the one A found (it does not depend on the reader's pow()).
 Exit 0 only if every package passes. Repeat in the reverse direction. This script runs real executions; the arithmetic
 emulation of tests/test_gui_saved_portability.py is not a substitute for it."""
 
 import hashlib
 import json
 import platform
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -34,6 +38,25 @@ MATRIX = {
     "CCCC_N2_cert_a1271": dict(a=1.271, b=0.9, t=0.01185, q=500.0, N=2, supports="CCCC", half_steps=3, cert_bits=256,
                                cert_time_limit_s=100.0, cert_memory_limit_mb=900.0),
 }
+
+
+CLI_PLATE = dict(a=1.271, b=0.9, t=0.01185, E=E, nu=NU, q=-500.0)
+CLI_RUNS = {"cli_run": ["run", "--nx", "12", "--ny", "12"],
+            "cli_run_ssss_n2": ["run-ssss", "--N", "2", "--half-steps", "2", "--nx", "12", "--ny", "12"],
+            "cli_run_cccc_n1": ["run-cccc-n1", "--half-steps", "3", "--nx", "12", "--ny", "12"]}
+INTEGRITY = {"": saved_run.INTEGRITY_VERIFIED, "__legacy": saved_run.INTEGRITY_LEGACY, "cli": saved_run.INTEGRITY_CLI}
+
+
+def kind_of(name):
+    return "cli" if name.startswith("cli_") else ("__legacy" if name.endswith("__legacy") else "")
+
+
+def as_legacy(folder: Path, target: Path):
+    """The package as the earlier format wrote it: no digests, no binary64 quantities."""
+    shutil.copytree(folder, target)
+    m = json.loads((target / "manifest.json").read_bytes().decode("utf-8"))
+    del m["integrity"], m["binary64_quantities"]
+    (target / "manifest.json").write_bytes(export.json_text(m).encode("utf-8"))
 
 
 def request(case):
@@ -67,6 +90,19 @@ def write(out: Path) -> int:
         expected["packages"][case] = {**summary(o), "pow_here": list(kkvim_adapter.powers(r.t, r.nu, r.a)),
                                       "files": {p.name: export.sha256_file(p) for p in paths.values()}}
         print("written", case, o.status, o.field_role)
+        legacy = out / "packages" / f"{case}__legacy"
+        as_legacy(out / "packages" / case, legacy)
+        back = saved_run.load(legacy)
+        expected["packages"][legacy.name] = {**summary(back), "pow_here": expected["packages"][case]["pow_here"],
+                                             "files": {p.name: export.sha256_file(p) for p in legacy.iterdir()}}
+    from kkvim import cli
+    for name, args in CLI_RUNS.items():
+        folder = out / "packages" / name
+        cli.main(args + [a for k, v in CLI_PLATE.items() for a in (f"--{k}", repr(v))] + ["--out", str(folder)])
+        back = saved_run.load(folder)
+        expected["packages"][name] = {**summary(back), "pow_here": list(kkvim_adapter.powers(CLI_PLATE["t"], NU, CLI_PLATE["a"])),
+                                      "files": {p.name: export.sha256_file(p) for p in folder.iterdir()}}
+        print("written", name, back.status, back.field_role)
     with zipfile.ZipFile(out / "packages.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted((out / "packages").rglob("*")):
             if path.is_file():
@@ -93,14 +129,17 @@ def read(archive: Path, expected_path: Path) -> int:
                 for key in ("status", "field_role", "s", "D", "w_sha256", "w_bar_sha256", "request", "quantities", "certificate"):
                     if json.loads(json.dumps(got[key])) != want[key]:
                         problems.append(f"{key} differs")
-                if o.source_integrity["state"] != saved_run.INTEGRITY_VERIFIED:
+                if o.source_integrity["state"] != INTEGRITY[kind_of(case)]:
                     problems.append(f"integrity {o.source_integrity['state']}")
                 arithmetic = o.source_integrity["arithmetic"]
             except saved_run.SavedRunError as exc:
                 problems.append(f"refused: {exc}")
                 arithmetic = ""
-            r = request(case)
-            pow_same = list(kkvim_adapter.powers(r.t, r.nu, r.a)) == want["pow_here"]
+            if kind_of(case) == "cli":
+                pow_same = list(kkvim_adapter.powers(CLI_PLATE["t"], NU, CLI_PLATE["a"])) == want["pow_here"]
+            else:
+                r = request(case.removesuffix("__legacy"))
+                pow_same = list(kkvim_adapter.powers(r.t, r.nu, r.a)) == want["pow_here"]
             failures += bool(problems)
             print("PASS" if not problems else "FAIL", case, "| pow() of reader = writer:", pow_same, "|", arithmetic,
                   *(f"\n    {p}" for p in problems))

@@ -25,9 +25,10 @@ Integrity (EXTERNAL-AUDIT-REMEDIATION-01). Before anything is shown the folder i
   Python evaluates with the C pow() of the platform (not required to be correctly rounded). A package of this version
   records the values its writer used (``binary64_quantities``, covered by the digest ``integrity.manifest_quantities``): the
   reader checks D, the factor and every node from them by + - * / alone, the same on every platform, and only reports
-  whether its own pow() agrees. A folder without that record (an earlier package, a CLI folder) is checked with the pow() of
-  this platform — exact where both platforms agree; a criterion for platforms that disagree awaits the owner's decision
-  (docs/OPEN_QUESTIONS.md);
+  whether its own pow() agrees; each recorded power must be RD or RU of the exact power of the recorded input. A folder
+  without that record (an earlier package, a CLI folder) is checked by the owner's criterion D-078 (Q-120): one combination
+  of the RD/RU bounds of the exact t**3, nu**2, a**4 must reproduce the saved D and the complete field (no pow() of the
+  reader is used, no per-node choice; consistency within the rounding envelope, not an accuracy claim for any pow());
 - metadata against the data: route, field role against the solver status (FIELD_ROLE_RULE), field file name, completed s
   against the history, the saved extremum, the D-075 certificate settings against the request;
 - digests: a package written by this version lists the SHA-256 of its files (``manifest.json/integrity``); every listed file
@@ -45,6 +46,7 @@ executed (``kkvim_adapter.check_request``).
 import csv
 import json
 import math
+from fractions import Fraction
 import re
 from datetime import datetime
 from pathlib import Path
@@ -260,8 +262,12 @@ ARITHMETIC_SAME = "pow() этой платформы даёт те же t³, ν�
 ARITHMETIC_WRITER = ("pow() этой платформы даёт для {names} другие последние биты, чем при записи; использованы значения "
                      "записавшей платформы из пакета (защищены SHA-256), D, нормировка и все узлы проверены по ним точно "
                      "операциями + − × ÷; поле не пересчитывается")
-ARITHMETIC_LOCAL = ("величины t³, ν², a⁴ в папке не записаны: D и нормировка проверены по pow() этой платформы (точно; папка, "
-                    "записанная на платформе с другим pow(), может быть отклонена — критерий не утверждён)")
+ARITHMETIC_ENVELOPE = ("величины t³, ν², a⁴ в папке не записаны: проверено по критерию Q-120 — комбинация границ RD/RU точных "
+                       "степеней входа ({combo}) воспроизводит записанное D и всё поле точно операциями + − × ÷ "
+                       "(согласованных комбинаций: {matched} из {total}); {local}. Это согласованность в пределах округления, "
+                       "не гарантия точности pow()")
+ENVELOPE_LOCAL_SAME = "комбинация pow() этой платформы — одна из согласованных"
+ENVELOPE_LOCAL_OTHER = "pow() этой платформы даёт другую комбинацию ({names}), не согласованную с файлом"
 
 
 def _saved_D(value) -> float:
@@ -270,43 +276,75 @@ def _saved_D(value) -> float:
     return value
 
 
-def _arithmetic(route, plate, D, quantities, cell_scaled_r4=False):
-    """(quantities used, text): the binary64 quantities that reproduce the saved D and normalization factor.
+POWER_LABELS = {"t_cubed": "t³", "nu_squared": "ν²", "a_fourth": "a⁴"}
 
-    Recorded quantities (a package of this version) are checked by + - * / only and kept as the writer's values; without them
-    the pow() of this platform is used (exact, not portable). SavedRunError on any mismatch."""
+
+def _combo_text(quantities, bounds):
+    return ", ".join(f"{label} = {'точное' if len(bounds[k]) == 1 else ('RD' if quantities[k] == bounds[k][0] else 'RU')}"
+                     for k, label in POWER_LABELS.items())
+
+
+def _envelope(route, plate, D, W, B, cell_scaled_r4):
+    """Q-120 for a package or folder without recorded quantities: the one RD/RU combination of t**3, nu**2, a**4 that
+    reproduces the saved D and the complete field (all nodes with the same combination), or SavedRunError."""
+    candidates = kkvim_adapter.envelope_quantities(route, plate.t, plate.E, plate.nu, plate.a, plate.q, cell_scaled_r4)
+    if not candidates:
+        raise SavedRunError("величины D и q a⁴ входных данных не конечны")
+    local = kkvim_adapter.local_quantities(route, plate.t, plate.E, plate.nu, plate.a, plate.q, cell_scaled_r4)
+    matched = [c for c in candidates if kkvim_adapter.quantities_problem(c, plate.E, plate.q, W, B, D_saved=D) is None]
+    if not matched:
+        with_D = [c for c in candidates if c["D"] == D]
+        if not with_D:
+            raise SavedRunError(f"D = {D!r} N·m не воспроизводится ни одной из {len(candidates)} комбинаций границ RD/RU "
+                                f"t³, ν² входных данных (критерий Q-120): D записано не по этим входным данным")
+        raise SavedRunError(kkvim_adapter.quantities_problem(with_D[0], plate.E, plate.q, W, B, D_saved=D)
+                            + f" (ни одна из {len(candidates)} комбинаций RD/RU, критерий Q-120)")
+    inputs = (plate.t, plate.nu, plate.a)
+    nearest = {k: float(Fraction(x) ** n) for (k, _, n), x in zip(kkvim_adapter.ENVELOPE_POWERS, inputs)}
+    # Several combinations can reproduce the same file: the one chosen does not depend on the reader's pow() (the correctly
+    # rounded powers, exact rational arithmetic, if they are consistent; else the first in RD-first order).
+    chosen = next((c for c in matched if all(c[k] == nearest[k] for k in POWER_LABELS)), matched[0])
+    bounds = {k: kkvim_adapter.power_bounds(x, n) for (k, _, n), x in zip(kkvim_adapter.ENVELOPE_POWERS, inputs)}
+    if local is not None and any(all(c[k] == local[k] for k in POWER_LABELS) for c in matched):
+        local_text = ENVELOPE_LOCAL_SAME
+    else:
+        differ = [POWER_LABELS[k] for k in POWER_LABELS if local is None or local[k] != chosen[k]]
+        local_text = ENVELOPE_LOCAL_OTHER.format(names=", ".join(differ) or "вне границ")
+    return dict(chosen), ARITHMETIC_ENVELOPE.format(combo=_combo_text(chosen, bounds), matched=len(matched),
+                                                    total=len(candidates), local=local_text)
+
+
+def _arithmetic(route, plate, D, quantities, W, B, cell_scaled_r4=False):
+    """(quantities used, text): the binary64 quantities that reproduce the saved D, normalization factor and field.
+
+    Recorded quantities (a package of this version) must lie in the Q-120 envelope of their input and are checked by
+    + - * / only, kept as the writer's values; without them the Q-120 RD/RU combinations are tried (``_envelope``).
+    SavedRunError on any mismatch."""
+    if quantities is None:
+        return _envelope(route, plate, D, W, B, cell_scaled_r4)
     convention = kkvim_adapter.convention_of(route, cell_scaled_r4)
     local = kkvim_adapter.local_quantities(route, plate.t, plate.E, plate.nu, plate.a, plate.q, cell_scaled_r4)
-    if quantities is None:
-        if local is None:
-            raise SavedRunError("величины D и q a⁴ входных данных не конечны")
-        problem = kkvim_adapter.quantities_problem(local, plate.E, plate.q, D_saved=D)
-        if problem:
-            raise SavedRunError(problem.replace("D записанных величин", "D входных данных"))
-        return local, ARITHMETIC_LOCAL
     allowed = {convention} | ({kkvim_adapter.CONVENTION_CELL_DIV} if route == ROUTE_R4 else set())  # a re-saved run-ssss N = 2-3
     if not isinstance(quantities, dict) or quantities.get("convention") not in allowed:
         raise SavedRunError(f"соглашение нормировки пакета {(quantities or {}).get('convention')!r} не соответствует маршруту "
                             f"{route} ({convention})")
-    problem = kkvim_adapter.quantities_problem(quantities, plate.E, plate.q, D_saved=D)
+    problem = kkvim_adapter.quantities_problem(quantities, plate.E, plate.q, W, B, D_saved=D) \
+        or kkvim_adapter.envelope_problem(quantities, plate.t, plate.nu, plate.a)
     if problem:
         raise SavedRunError(problem)
-    labels = {"t_cubed": "t³", "nu_squared": "ν²", "a_fourth": "a⁴"}
+    labels = POWER_LABELS
     differ = [labels[k] for k in labels if local is None or local[k] != quantities[k]]
     return dict(quantities), ARITHMETIC_WRITER.format(names=", ".join(differ)) if differ else ARITHMETIC_SAME
 
 
-def _check_field(route, plate, quantities, x, y, W, B):
-    """The node coordinates (+ - * / of the route) and the pair (w, w_bar) with the D and factor S of ``quantities``."""
+def _check_nodes(route, plate, x, y):
+    """The node coordinates of the field: those the route writes (+ - * / of the route)."""
     x_expected, y_expected = kkvim_adapter.field_nodes(route, plate)
     for name, saved, expected in (("x", x, x_expected), ("y", y, y_expected)):
         if not np.array_equal(saved, expected):
             k = int(np.argmax(saved != expected))
             raise SavedRunError(f"координата {name} узла {k} = {float(saved[k])!r} m не совпадает с узлом сетки маршрута "
                                 f"{float(expected[k])!r} m (сетка и размеры пластины записаны в файле расчёта)")
-    problem = kkvim_adapter.pair_problem(quantities["convention"], W, B, quantities["D"], quantities["scale"])
-    if problem:
-        raise SavedRunError(problem)
 
 
 def _check_history(history, s):
@@ -432,7 +470,6 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
             raise SavedRunError(f"{key} в manifest.json/model ({model.get(key)!r}) не совпадает с входом ({value!r})")
     plate, _ = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), n_x, n_y)  # the input checks of kkvim; D is the saved one
     D = _saved_D(_value(res["D"]))
-    used, arithmetic = _arithmetic(route, plate, D, quantities)
     role = info["field_role"]
     if role not in FIELD_ROLES:
         raise SavedRunError(f"роль поля {role!r} не распознана")
@@ -451,7 +488,8 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     entered = tuple((e["key"], e["text"], e["unit"]) for e in inp.get("entered", []))
     request = _request(si, n_x, n_y, N, supports, entered, method, unavailable)
     x, y, W, B = read_field(folder / info["field_file"], plate.n_x, plate.n_y)
-    _check_field(route, plate, used, x, y, W, B)
+    _check_nodes(route, plate, x, y)
+    used, arithmetic = _arithmetic(route, plate, D, quantities, W, B)  # D, S and every node of (w, w_bar)
     _check_extremum(res.get("extremum_by_nodes"), x, y, W, B)
     columns, history = read_history(folder / history_name if history_name else None)
     s = res["s"]
@@ -535,7 +573,6 @@ def _load_cli(folder: Path) -> RunOutcome:
     plate, _ = kkvim_adapter.saved_plate(*(si[k] for k in SI_KEYS), _value(inp["n_x"]), _value(inp["n_y"]))
     D = _saved_D(_value(doc.get("D")))
     cell_scaled = prefix == "kkvim.cli.ssss/" and route == ROUTE_R4
-    used, arithmetic = _arithmetic(route, plate, D, None, cell_scaled)
     if field.get("shape") not in (None, [plate.n_x + 1, plate.n_y + 1]):
         raise SavedRunError(f"размер поля {field.get('shape')} не соответствует сетке {plate.n_x} × {plate.n_y}")
     role = ROLE_OF_CLI.get(field.get("role"))
@@ -547,7 +584,8 @@ def _load_cli(folder: Path) -> RunOutcome:
     if name.name != str(field["file"]):
         raise SavedRunError(f"имя файла поля {field['file']!r} недопустимо")
     x, y, W, B = read_field(folder / name.name, plate.n_x, plate.n_y)
-    _check_field(route, plate, used, x, y, W, B)
+    _check_nodes(route, plate, x, y)
+    used, arithmetic = _arithmetic(route, plate, D, None, W, B, cell_scaled)  # D, S and every node of (w, w_bar)
     w_max = field.get("w_max")
     if isinstance(w_max, dict):
         i, j = w_max.get("i"), w_max.get("j")
