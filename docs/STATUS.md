@@ -1,6 +1,6 @@
 # Статус KK-VIM
 
-Обновлено: 2026-12-24.
+Обновлено: 2026-12-25.
 
 Статусы: **PLANNED** — запланировано; **IN_PROGRESS** — выполняется; **READY_FOR_REVIEW** —
 подготовлено к проверке; **READY_FOR_OWNER_REVIEW** — проверено независимо, ожидает решения владельца;
@@ -8,6 +8,19 @@
 заблокировано конкретным вопросом.
 
 ## Текущая стадия
+
+**Обновление 2026-12-25 — интеграция исправлений внешнего аудита (KK-VIM-EXTERNAL-AUDIT-FINAL-INTEGRATION-01, Integrator).**
+`builder/gui-user-workflow` @ `33b46ef` (QA: EXTERNAL_AUDIT_REMEDIATION_QA, PORTABILITY_QA_PASS) — fast-forward в
+`integrate/gui-linear-comparison` (PR #84). Узкое исправление QA N-1: дайджест `integrity.manifest_quantities` проверяется всегда,
+когда он есть (он покрывает вход, D и `binary64_quantities`, при отсутствии записи — `null`); удалённый блок величин при
+сохранённом дайджесте отклоняется существующим сообщением «SHA-256 не совпадает», законные пакеты без величин и прежние форматы
+открываются как раньше (`test_removed_quantities_with_the_digest_kept_are_refused`). GUI CI (аудит MEDIUM-04, `.github/workflows/gui.yml`):
+`uv sync --locked --extra gui --group gui-test`, Windows и Ubuntu × Python 3.13/3.14, `tests/gui` и `tests/test_gui_*.py` под Qt offscreen;
+пропуск из-за отсутствующей GUI-зависимости — ошибка задания (`scripts/ci_skip_report.py`), пропуски необязательных исторических
+данных перечисляются по причинам. Реальный перенос сохранённых результатов Windows → Linux и Linux → Windows
+(`scripts/saved_result_transfer_check.py`, артефакты workflow, SHA-256 архива) выполняется в том же workflow. Основной CI (`ci.yml`)
+не изменён. Решатель, допуски, сертификаты, D-075–D-078 и зависимости не менялись. Merge — отдельное решение владельца.
+**D1_START = BLOCKED.**
 
 **Обновление 2026-12-07 — пользовательский сценарий GUI (KK-VIM-GUI-USER-WORKFLOW-01, Builder, локально; READY_FOR_QA).**
 Ветка `builder/gui-user-workflow` от `ab093ab`. Главный экран — только действия с проектом; модель расчёта (Кирхгоф–Ляв, Уфлянд–Миндлин,
