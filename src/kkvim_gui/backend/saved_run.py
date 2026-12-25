@@ -454,7 +454,9 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     if (quantities is not None or "manifest_quantities" in block) and integrity != INTEGRITY_VERIFIED:
         raise SavedRunError("пакет записан с контрольными суммами (в нём есть величины binary64), но запись сумм удалена из "
                             "manifest.json: целостность не подтверждается, пакет не открывается")
-    if integrity == INTEGRITY_VERIFIED and quantities is not None and \
+    # The digest covers the input, D and binary64_quantities (null when the writer recorded none): whenever it is present it is
+    # checked, so a removed binary64_quantities block is a change, not a package without quantities (QA portability N-1)
+    if integrity == INTEGRITY_VERIFIED and (quantities is not None or "manifest_quantities" in block) and \
             block.get("manifest_quantities") != export.canonical_sha256(export.quantity_subject(doc)):
         raise SavedRunError("входные данные, D или величины binary64 в manifest.json изменены после сохранения "
                             "(SHA-256 не совпадает)")

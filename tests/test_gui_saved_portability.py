@@ -481,6 +481,38 @@ def test_digests_removed_from_a_new_package_is_refused_not_legacy(packages, tmp_
         saved_run.load(case)
 
 
+def test_removed_quantities_with_the_digest_kept_are_refused(packages, monkeypatch, tmp_path):
+    """QA portability N-1 (I3/I4): only ``binary64_quantities`` removed, ``integrity.manifest_quantities`` kept, E, q and D doubled
+    consistently (w and w_bar unchanged, the file digests still match). Before the fix the digest was skipped without the block
+    and the package opened as verified by Q-120. The digest covers that block, so the removal is refused; a package whose
+    writer recorded no quantities (digest over ``binary64_quantities: null``) still opens."""
+    r, o, folder = packages["R3_a1271_t01185"]
+    reader(monkeypatch, "this_platform")
+    tampered = tmp_path / "t"
+    shutil.copytree(folder, tampered)
+    path = tampered / "manifest.json"
+    m = json.loads(path.read_text(encoding="utf-8"))
+    del m["binary64_quantities"]
+    for key in ("E", "q"):
+        m["input"]["si"][key]["value"] *= 2.0
+    m["results"]["D"]["value"] *= 2.0  # exact in binary64: the doubled D is that of the doubled E under the same powers
+    assert "manifest_quantities" in m["integrity"]
+    path.write_text(json.dumps(m), encoding="utf-8")
+    with pytest.raises(saved_run.SavedRunError, match="SHA-256 не совпадает"):
+        saved_run.load(tampered)
+    # the legitimate format without quantities: the writer's digest over binary64_quantities = null
+    legit = tmp_path / "legit"
+    shutil.copytree(folder, legit)
+    path = legit / "manifest.json"
+    m = json.loads(path.read_text(encoding="utf-8"))
+    del m["binary64_quantities"]
+    m["integrity"]["manifest_quantities"] = export.canonical_sha256(export.quantity_subject(m))
+    path.write_text(json.dumps(m), encoding="utf-8")
+    back = saved_run.load(legit)
+    assert back.source_integrity["state"] == saved_run.INTEGRITY_VERIFIED
+    assert np.array_equal(back.w, o.w) and back.D == o.D
+
+
 # --- D-2: deterministic bytes, byte-preserving transfer ----------------------------------------------------------------------
 
 def test_package_text_files_are_utf8_with_lf_only(packages):
