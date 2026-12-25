@@ -22,7 +22,9 @@ def main(path):
     cases = list(root.iter("testcase"))
     skipped = [(c, c.find("skipped")) for c in cases if c.find("skipped") is not None]
     failed = sum(1 for c in cases if c.find("failure") is not None or c.find("error") is not None)
-    reasons = Counter((s.get("message") or s.text or "").strip() for _, s in skipped)
+    # a module skipped at collection (e.g. importorskip at module level) has message="collection skipped": the reason is the text
+    reasons = Counter(((s.text or "") if s.get("message") in (None, "", "collection skipped") else s.get("message")).strip()
+                      for _, s in skipped)
     gui = {r: n for r, n in reasons.items() if any(k in r.lower() for k in MISSING_GUI)}
     counts = f"tests: {len(cases)}, executed: {len(cases) - len(skipped)}, skipped: {len(skipped)}, failed/errors: {failed}"
     print(counts)
