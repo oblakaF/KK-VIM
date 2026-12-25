@@ -25,7 +25,8 @@ jobs:
   gui-tests:
     name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # the full GUI set took 2 h 27 min on the owner's Windows machine (R10/R12/shear windows); hosted runners cap a job at 6 h
+    timeout-minutes: 340
     strategy:
       fail-fast: false
       matrix:
