@@ -1,37 +1,51 @@
-# KK-VIM GUI continuous integration (external audit MEDIUM-04), alongside the core CI (ci.yml, unchanged).
+# KK-VIM GUI continuous integration (external audit MEDIUM-04), alongside the core CI (ci.yml).
 #
-# gui-tests: the locked environment WITH the gui extra and the gui-test group (Qt, pyqtgraph, scikit-fem, pytest-qt), the GUI
-#   tests (tests/gui) and the Qt-free GUI backend tests (tests/test_gui_*.py) under Qt offscreen. A test skipped for a missing
-#   GUI dependency fails the job (scripts/ci_skip_report.py); skips for optional historical fixtures are listed by reason.
+# Events (KK-VIM-CI-DEDUP-OPTIMIZATION-01): pull_request (the single full gate of a PR revision) and manual
+# workflow_dispatch; an ordinary push runs only the quick checks (quick.yml).
+#
+# gui-shard / gui-tests: the locked environment WITH the gui extra and the gui-test group (Qt, pyqtgraph, scikit-fem,
+#   pytest-qt), Qt offscreen, Windows and Ubuntu x Python 3.13 and 3.14. The GUI CI runs the gui suite of
+#   scripts/ci/ci_test_suites.py: every test that needs the gui extra (Qt windows, FEM worker); the Qt-free GUI backend tests
+#   belong to the core suite (ci.yml) and are no longer run twice. The suite is split by module into GUI_SHARDS shards
+#   with a deterministic plan (scripts/ci/gui_weights.json); every module runs in its own pytest process (no module inherits
+#   the Qt objects of the modules before it). "GUI tests (os, Python x)" is the aggregate check: every gui test planned in
+#   exactly one shard, every planned module finished with all its tests in its JUnit report, no failure and no skip for a
+#   missing GUI dependency (scripts/ci/skip_report.py); skips for optional historical fixtures are listed by reason.
 # transfer-*: the real cross-platform check of saved results (scripts/saved_result_transfer_check.py; D-078, QA D-1/D-2):
 #   packages written on Windows and on Linux, exchanged as workflow artifacts (bytes preserved, SHA-256 checked), read on the
-#   other platform with its own arithmetic. No dependency or scientific policy is changed here.
+#   other platform with its own arithmetic. Once per PR revision. No dependency or scientific policy is changed here.
 
 name: GUI CI
 
 on:
-  push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   UV_PYTHON_DOWNLOADS: never
   PYTHONIOENCODING: utf-8
   QT_QPA_PLATFORM: offscreen
+  GUI_SHARDS: 2  # must equal the length of the shard matrix below (checked by the aggregate job)
 
 jobs:
-  gui-tests:
-    name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }})
+  gui-shard:
+    name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }}, shard ${{ matrix.shard }}/2)
     runs-on: ${{ matrix.os }}
-    # the full GUI set took 2 h 27 min on the owner's Windows machine (R10/R12/shear windows); hosted runners cap a job at 6 h
-    timeout-minutes: 340
+    # measured locally (Windows, module by module): 250 s of tests per shard; the old single-process job ran 330 min
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.13", "3.14"]
+        shard: [1, 2]
     env:
       UV_PYTHON: ${{ matrix.python }}
     defaults:
@@ -70,19 +84,52 @@ jobs:
                 "| numpy", numpy.__version__, "| scipy", scipy.__version__, "| Qt platform", app.platformName())
           EOF
 
-      - name: Run the GUI tests and the Qt-free GUI backend tests
-        run: uv run --no-sync python -m pytest -v -rs --junitxml=gui-junit.xml tests/gui tests/test_gui_*.py
+      - name: Run the modules of this shard (one pytest process per module)
+        run: uv run --no-sync python scripts/ci/ci_test_suites.py run-shard ${{ matrix.shard }} "$GUI_SHARDS" gui-out --weights scripts/ci/gui_weights.json
 
-      - name: Skip reasons (fails on a missing GUI dependency)
+      - name: Skip reasons of this shard
         if: always()
-        run: uv run --no-sync python scripts/ci_skip_report.py gui-junit.xml
+        run: uv run --no-sync python scripts/ci/skip_report.py --title "GUI shard ${{ matrix.shard }}" gui-out/junit
 
-      - name: Keep the test report
+      - name: Keep the shard results (plan, node ids, module exit codes, JUnit reports)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gui-junit-${{ matrix.os }}-${{ matrix.python }}
-          path: gui-junit.xml
+          name: gui-${{ matrix.os }}-${{ matrix.python }}-shard-${{ matrix.shard }}
+          path: gui-out/
+          if-no-files-found: warn
+
+  gui-tests:
+    name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: gui-shard
+    if: ${{ !cancelled() }}  # also after a failed shard: the aggregate check reports what failed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gui-${{ matrix.os }}-${{ matrix.python }}-shard-*
+          path: shards
+
+      # Fails if a shard is missing or unfinished, a module failed or reported fewer results than tests, or a gui test is
+      # in no shard or in two (standard library only: no project environment needed).
+      - name: Every gui test in exactly one shard and reported
+        run: python scripts/ci/ci_test_suites.py verify "$GUI_SHARDS" shards
+
+      - name: Results and skip reasons of all shards
+        if: always()
+        run: python scripts/ci/skip_report.py --title "GUI tests ${{ matrix.os }} ${{ matrix.python }}" shards
 
   transfer-write:
     name: Saved-result transfer, write (${{ matrix.os }})
