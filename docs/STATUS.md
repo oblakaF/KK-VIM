@@ -1,6 +1,6 @@
 # Статус KK-VIM
 
-Обновлено: 2026-12-25.
+Обновлено: 2026-12-28.
 
 Статусы: **PLANNED** — запланировано; **IN_PROGRESS** — выполняется; **READY_FOR_REVIEW** —
 подготовлено к проверке; **READY_FOR_OWNER_REVIEW** — проверено независимо, ожидает решения владельца;
@@ -8,6 +8,17 @@
 заблокировано конкретным вопросом.
 
 ## Текущая стадия
+
+**Обновление 2026-12-28 — оптимизация CI без двойных прогонов (KK-VIM-CI-DEDUP-OPTIMIZATION-01, Integrator; локально,
+READY_FOR_OWNER_REVIEW, не опубликовано).** От `47d2944`. Полные проверки — один раз на ревизию PR (`pull_request`, ручной
+`workflow_dispatch`): `ci.yml` (основной набор, самотест hook) и `gui.yml` (набор gui в двух шардах, перенос Windows ↔ Linux); push —
+только быстрые проверки `quick.yml` (`uv lock --check`, `git diff --check`, самотест hook, smoke-набор, изменённые модули тестов; на `main`
+без изменённых модулей). Каждый тест принадлежит ровно одному набору (`scripts/ci/ci_test_suites.py`: gui — модуль с
+`importorskip` GUI-зависимости или `skipif` из-за extra `gui`; остальное — основной набор): 7345 = 6771 + 574, пересечение 0 (было
+1057 тестов в обоих workflow); `tests/test_fem_worker.py` (22 теста) раньше не выполнялся нигде. Модули gui выполняются по одному
+процессу pytest: в одном процессе состояние Qt накапливалось (`test_windows.py` — 4409 с в полном прогоне), по модулю весь набор gui —
+500 с локально на Windows (те же тесты и проверки). Повторный прогон `test_package_independence.py` убран (входит в основной набор).
+Тесты, допуски, решатель и зависимости не менялись. Публикация — отдельное разрешение владельца. **D1_START = BLOCKED.**
 
 **Обновление 2026-12-25 — интеграция исправлений внешнего аудита (KK-VIM-EXTERNAL-AUDIT-FINAL-INTEGRATION-01, Integrator).**
 `builder/gui-user-workflow` @ `33b46ef` (QA: EXTERNAL_AUDIT_REMEDIATION_QA, PORTABILITY_QA_PASS) — fast-forward в
