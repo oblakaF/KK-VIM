@@ -15,12 +15,14 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 pytest.importorskip("pyqtgraph")
 
+from kkvim_gui.analysis.results import MM, fmt  # noqa: E402
 from kkvim_gui.analysis.window import AnalysisWindow  # noqa: E402
 from kkvim_gui.app import GuiApplication  # noqa: E402
 from kkvim_gui.backend import d2_job, kkvim_adapter  # noqa: E402
@@ -325,7 +327,23 @@ def test_analysis_has_the_d2_tab_and_the_executed_row(main, qtbot, tmp_path):
     assert titles[titles.index("Сравнение с эталоном") + 1] == "МКР D2"
     c = w.comparison.comparison
     assert [r.reference.kind for r in c.rows] == ["D2_live", "published", "D2", "FEM"]
-    assert c.rows[0].reference.beta == 0.0012759787033572092 and c.rows[0].beta_kkvim == 0.0012741269462195456
+    d2 = c.rows[0]
+    assert d2.reference.beta == 0.0012759787033572092  # the independent D2 reference: exact
+    # The KK-VIM side is derived from this run, not compared with a fixed binary64 value: CCCC N = 1 assumes classical BLAS
+    # dot products (D-061, P4), whose last bits depend on the execution environment (AGENTS.md section 4).
+    o = run.outcome
+    (i,), (j,) = np.flatnonzero(o.x == o.request.a / 2), np.flatnonzero(o.y == o.request.b / 2)  # the node at (a/2, b/2)
+    w_c = float(o.w[i, j])
+    beta = w_c * o.D / (o.request.q * o.request.a ** 4)  # beta = w_c D / (q a^4), the operation order of the comparison
+    assert c.centre == {"i": int(i), "j": int(j), "x": float(o.x[i]), "y": float(o.y[j])}
+    assert c.w_centre_m == w_c and c.D == o.D and c.beta == beta
+    for row in c.rows:
+        assert row.beta_kkvim == beta
+        assert row.delta == beta - row.reference.beta  # signed, from the current reference
+        assert row.rel_pct == (beta - row.reference.beta) / row.reference.beta * 100.0
+    assert d2.delta_w_m == w_c - d2.reference.w_centre_m
+    assert w.overview.comparison_rows[0] == ("КК-ВИМ — w в центре", f"{fmt(w_c * MM, 8)} mm")
+    assert ("β КК-ВИМ / β эталона", f"{fmt(beta, 8)} / {fmt(d2.reference.beta, 8)}") in w.overview.comparison_rows
     assert w.overview.comparison_rows[1][0].startswith("МКР — двумерный (D2), рассчитан")
     tab = w.d2_tab
     assert tab.state_label.text().endswith("МКР D2 рассчитан") and tab.difference is not None
