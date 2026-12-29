@@ -83,7 +83,10 @@ class GuiApplication:
         self.session = session
         self.help = HelpService(session)
         self.analysis_windows = []
+        # One window per run, series, saved folder or package (GUI-UX-RECOVERY-01, ``keyed_windows``): a repeated request raises
+        # the open window instead of a duplicate; a window whose data changed since it was built is replaced in place (``_open``).
         self.main_window = MainWindow(session, dev=dev, demo=demo, protocol_dir=protocol_dir, preview=preview)
+        self.main_window.runs.seriesChanged.connect(self._series_changed)
         self.main_window.analysisRequested.connect(self.open_analysis)
         self.main_window.seriesRequested.connect(self.open_series)
         self.main_window.savedRunRequested.connect(self.open_saved)
@@ -104,6 +107,16 @@ class GuiApplication:
         self.main_window.helpRequested.connect(self.help.open_search)
         self.help.install(self.main_window)
 
+    @property
+    def keyed_windows(self):
+        """key -> the open window of a run, series, saved folder or package (created on first use)."""
+        return self.__dict__.setdefault("_keyed_windows", {})
+
+    @property
+    def series_revision(self):
+        """series id -> number of changes of the series (a series window built before a change is outdated)."""
+        return self.__dict__.setdefault("_series_revision", {})
+
     def series_of(self, run):
         """SeriesData of the finished load series of ``run`` (None if the run is not in a series or it still runs)."""
         from kkvim_gui.model.series import series_data
@@ -116,9 +129,20 @@ class GuiApplication:
         return None if series is None or series.active else series_data(series, runs)
 
     def open_analysis(self):
+        """«Открыть анализ результатов»: the analysis window of the selected run — the open one if there is (one per run)."""
         run = self.main_window.analysis_run()
-        window = AnalysisWindow(self.session, self.main_window.run_rows(), run=run, series=self.series_of(run))
-        return self._show(window)
+        series = self.series_of(run)
+        key = ("run", run.run_id) if run is not None else ("demo",)
+        rows = self.main_window.run_rows()
+        # the window follows its own references (Navier, D2, FEM); it is built again only when the finished series appears
+        return self._open(key, lambda: AnalysisWindow(self.session, rows, run=run, series=series), series is not None)
+
+    def _series_changed(self, series_id):
+        self.series_revision[series_id] = self.series_revision.get(series_id, 0) + 1
+
+    @staticmethod
+    def _folder_key(kind, folder):
+        return (kind, str(Path(folder).resolve()))
 
     def open_saved(self, folder=None):
         """«Открыть сохранённый расчёт…»: the analysis window of a saved result folder (GUI package or CLI folder); the
@@ -153,7 +177,8 @@ class GuiApplication:
             QMessageBox.warning(self.main_window, "Расчёт не открыт", f"Папка не открыта как сохранённый расчёт: {exc}")
             return None
         record = saved_run.saved_record(outcome, folder)
-        return self._show(AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
+        return self._open(self._folder_key("saved", folder),
+                          lambda: AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
 
     def open_fem(self):
         """«Независимый МКЭ (Морли)…»: the FEM-only input-and-run window (linear Kirchhoff-Love, SSSS and CCCC)."""
@@ -174,7 +199,8 @@ class GuiApplication:
         """The window of one FEM record (computed in this session or read from a package)."""
         from kkvim_gui.analysis.fem_view import FemResultWindow
 
-        return self._show(FemResultWindow(self.session, record))
+        key = ("fem", str(Path(record["folder"]).resolve()) if record.get("folder") else id(record))
+        return self._open(key, lambda: FemResultWindow(self.session, record))
 
     def open_fem_package(self, folder):
         from PySide6.QtWidgets import QMessageBox
@@ -259,12 +285,15 @@ class GuiApplication:
         from kkvim_gui.analysis.shear_window import open_package
         from kkvim_gui.backend import shear_package
 
+        existing = self._reusable(self._folder_key("shear", folder))
+        if existing is not None:
+            return self._raise(existing)
         try:
             window = open_package(self.session, folder, self.shear_workspace)
         except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R8/R9 не открыт", f"Папка не открыта как пакет R8/R9: {exc}")
             return None
-        return self._show(window)
+        return self._open(self._folder_key("shear", folder), lambda: window)
 
     def open_shear_comparison(self, kirchhoff_folder, fsdt_folder, tsdt_folder):
         """The comparison window of Kirchhoff, Uflyand–Mindlin and Reddy for one case (three saved packages)."""
@@ -273,15 +302,16 @@ class GuiApplication:
         from kkvim_gui.analysis.shear_compare import ComparisonWindow
         from kkvim_gui.backend import shear_package
 
+        key = ("comparison", *(str(Path(f).resolve()) for f in (kirchhoff_folder, fsdt_folder, tsdt_folder)))
+        existing = self._reusable(key)
+        if existing is not None:
+            return self._raise(existing)
         try:
             window = ComparisonWindow(self.session, kirchhoff_folder, fsdt_folder, tsdt_folder)
         except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Сравнение не открыто", str(exc))
             return None
-        self.analysis_windows.append(window)
-        window.destroyed.connect(lambda *_: self._forget(window))
-        window.show()
-        return window
+        return self._open(key, lambda: window)
 
     def open_nonlinear(self):
         """«Физическая нелинейность (R11)…»: the one input-and-run window of the nonlinear mode (D-071)."""
@@ -305,12 +335,15 @@ class GuiApplication:
         from kkvim_gui.analysis.nonlinear_window import open_package
         from kkvim_gui.backend import nonlinear_package
 
+        existing = self._reusable(self._folder_key("r11", folder))
+        if existing is not None:
+            return self._raise(existing)
         try:
             window = open_package(self.session, folder, self.nonlinear_workspace)
         except (nonlinear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R11 не открыт", f"Папка не открыта как пакет R11: {exc}")
             return None
-        return self._show(window)
+        return self._open(self._folder_key("r11", folder), lambda: window)
 
     def open_vk(self, model):
         """«Геометрическая нелинейность (R10)…» / «Физическая и геометрическая нелинейность (R12)…»: the input-and-run window."""
@@ -337,12 +370,15 @@ class GuiApplication:
         from kkvim_gui.backend import vk_package
 
         family = vk_package.family_of(folder)
+        existing = self._reusable(self._folder_key("vk", folder))
+        if existing is not None:
+            return self._raise(existing)
         try:
             window = open_package(self.session, folder, self.vk_workspace.get(family or "R10"))
         except (vk_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R10 / R12 не открыт", f"Папка не открыта как пакет R10 / R12: {exc}")
             return None
-        return self._show(window)
+        return self._open(self._folder_key("vk", folder), lambda: window)
 
     def open_series(self, series_id):
         """The «Нагрузка — прогиб» window of a finished load series."""
@@ -358,9 +394,12 @@ class GuiApplication:
             from kkvim_gui.analysis.approximations import ApproximationWindow
             from kkvim_gui.model.approximations import approximation_data
 
-            return self._show(ApproximationWindow(self.session, approximation_data(series, runs)))
+            return self._open(("series", series_id), lambda: ApproximationWindow(self.session, approximation_data(series, runs)),
+                              self.series_revision.get(series_id, 0))
         # the curves chosen for this series in «Результаты и сравнение» (its own snapshot): display only
-        return self._show(SeriesWindow(self.session, series_data(series, runs), display=display_of(series.snapshot)))
+        return self._open(("series", series_id),
+                          lambda: SeriesWindow(self.session, series_data(series, runs), display=display_of(series.snapshot)),
+                          self.series_revision.get(series_id, 0))
 
     def open_run(self, run_id):
         """The analysis window of a stored run of a series point («Открыть расчёт точки»): the run is selected in «Ход
@@ -370,6 +409,51 @@ class GuiApplication:
             return None
         self.main_window.run_view.select(run_id)
         return self.open_analysis()
+
+    def _reusable(self, key, fingerprint=None):
+        """The open window of ``key`` if its data are still those it was built from, else None."""
+        window = self.keyed_windows.get(key)
+        if window is None or window not in self.analysis_windows or window.property("kkvimFingerprint") != repr(fingerprint):
+            return None
+        if not window.isVisible():  # closed by the user (or about to be deleted): a new window, appended last
+            return None
+        return window
+
+    @staticmethod
+    def _closing(window):
+        """A closed window that deletes itself on close (it is gone at the next event loop pass): never shown again."""
+        from PySide6.QtCore import Qt
+
+        return window.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose) and not window.isVisible()
+
+    @staticmethod
+    def _raise(window):
+        if window.isMinimized():
+            window.showNormal()
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
+    def _open(self, key, factory, fingerprint=None):
+        """The window of ``key``: the open one (raised), or a new one from ``factory`` — in place of an outdated one."""
+        existing = self._reusable(key, fingerprint)
+        if existing is not None:
+            return self._raise(existing)
+        old = self.keyed_windows.pop(key, None)
+        geometry = None
+        if old is not None and old in self.analysis_windows:  # its data changed: replaced, never doubled
+            geometry = old.geometry() if old.isVisible() else None
+            if not self._closing(old):
+                old.close()
+            self._forget(old)
+        window = factory()
+        window.setProperty("kkvimFingerprint", repr(fingerprint))
+        self.keyed_windows[key] = window
+        self._show(window)
+        if geometry is not None:
+            window.setGeometry(geometry)
+        return window
 
     def _show(self, window):
         if hasattr(window, "runRequested"):
@@ -389,6 +473,8 @@ class GuiApplication:
     def _forget(self, window):
         if window in self.analysis_windows:
             self.analysis_windows.remove(window)
+        for key in [k for k, w in self.keyed_windows.items() if w is window]:
+            del self.keyed_windows[key]
 
     def open_settings(self, parent):
         SettingsDialog(self.session, parent).exec()
@@ -1360,6 +1446,12 @@ def installation_record():
 
 
 def main(argv=None):
+    import multiprocessing
+
+    if multiprocessing.parent_process() is not None:
+        # The computing process (multiprocessing, "spawn") imports the main module again; a launcher that calls main() without
+        # the ``if __name__ == "__main__"`` guard would otherwise open one more application per calculation (GUI-UX-RECOVERY-01).
+        return 0
     args, qt_args = parse_args(sys.argv[1:] if argv is None else argv)
     app = create_qapplication(qt_args)
     session = Session(user_settings())

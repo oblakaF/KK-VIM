@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from kkvim_gui.analysis.plot_tools import (FIGURE_MIN_HEIGHT, ChartInfo, ChartTools, Curve, default_style, outcome_identity,
-                                           outcome_meta)
+                                           outcome_meta, relabel_legend)
 from kkvim_gui.analysis.results import Figure, RowsModel, labelled, padded, page, scrolled, table_view, toolbar
 from kkvim_gui.backend import d2_job, export, fem_job
 from kkvim_gui.model import approximations as ap
@@ -108,6 +108,12 @@ class ApproxChart(Figure):
         self.plot.setLabel("left", yl)
         self.mark.setText(" · ".join(self._marks(lang)))
         self.mark.setVisible(bool(self._marks(lang)))
+        self.relabel()
+
+    def relabel(self):
+        """The legend on the screen: the short legend of every curve in the figure language (GUI-D03)."""
+        lang = self.session.figure_language
+        relabel_legend(self.plot, {self.items[key]: legend(lang) for key, _, legend, *_ in getattr(self, "specs", ())})
 
     def add_curve(self, key, name, legend, xy, rows, colour, symbol="o", dash="solid", index=0, width=2):
         t = self.session.tokens
@@ -116,6 +122,7 @@ class ApproxChart(Figure):
         item = self.plot.plot(pen=pen, symbol=symbol, symbolSize=8, symbolBrush=t.get(colour, colour), name=name)
         self.items[key] = item
         self.specs.append((key, name, legend, xy, rows, default_style(index, dash, symbol)))
+        self.relabel()
         return item
 
     def redraw(self):

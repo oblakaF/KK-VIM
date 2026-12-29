@@ -8,12 +8,13 @@ its own status (Kirchhoff CCCC N = 1: FIXED_HALF_STEPS_RESEARCH of D-061, 8 half
 """
 
 import numpy as np
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QMainWindow, QVBoxLayout, QWidget
 
 from kkvim_gui.analysis.results import RowsModel, padded, scrolled, table_view
 from kkvim_gui.analysis.shear_window import PackageView, ShearChart
 from kkvim_gui.backend import shear_package as spk
-from kkvim_gui.widgets.common import Note, fit_to_screen, label
+from kkvim_gui.widgets.common import fit_to_screen, label
 
 TITLE = "КК-ВИМ — сравнение теорий: Кирхгоф, Уфлянд–Миндлин, Редди"
 NOTE = ("Сравнение одного допустимого случая тремя моделями. Кирхгоф — существующий решатель (SSSS: run; CCCC: run-cccc-n1, 8 полушагов, "
@@ -22,6 +23,9 @@ NOTE = ("Сравнение одного допустимого случая т�
 
 
 class ComparisonWindow(QMainWindow):
+    settingsRequested = Signal()
+    helpRequested = Signal()
+
     def __init__(self, session, kirchhoff_folder, fsdt_folder, tsdt_folder, parent=None):
         super().__init__(parent)
         self.session = session
@@ -45,7 +49,6 @@ class ComparisonWindow(QMainWindow):
         central = QWidget()
         central.setObjectName("Page")
         col = QVBoxLayout()
-        col.addWidget(Note(NOTE, "info"))
         col.addWidget(label(spk.identity(ref).split("; статус")[0].replace(spk.NAMES["fsdt"][0], "Случай"), "secondary", wrap=True))
         self.model = RowsModel(("Теория", "Статус", "w в центре, м", "w̄ = wD/(qa⁴)", "w / w Кирхгофа"), len(self.rows), lambda r: self.rows[r], digits=10)
         tv = table_view(self.model)
@@ -65,10 +68,11 @@ class ComparisonWindow(QMainWindow):
             f = p.fields()
             line[th] = (f["x"], f["w"][:, f["w"].shape[1] // 2])
         names = {"kirchhoff": "Кирхгоф–Лав", "fsdt": "Уфлянд–Миндлин (R8)", "tsdt": "Редди (R9)"}
+        names_en = {"kirchhoff": "Kirchhoff–Love", "fsdt": "Uflyand–Mindlin (R8)", "tsdt": "Reddy (R9)"}
         for idx, (key, colour, sym, dash) in enumerate((("kirchhoff", "text.secondary", "o", "dash"), ("fsdt", "accent", "s", "solid"),
                                                         ("tsdt", "status.warning", "t", "solid"))):
             x, w = line[key]
-            fig.add_curve(key, names[key], lambda lang, key=key: names[key], lambda x=x, w=w: (np.asarray(x), np.asarray(w) * 1e3),
+            fig.add_curve(key, names[key], lambda lang, key=key: names_en[key] if lang == "en" else names[key], lambda x=x, w=w: (np.asarray(x), np.asarray(w) * 1e3),
                           lambda x=x, w=w: [(float(a_), float(b_)) for a_, b_ in zip(x, w)], colour, sym, dash, index=idx)
         fig.attach()
         self.figure = fig
@@ -76,6 +80,14 @@ class ComparisonWindow(QMainWindow):
         col.addStretch(1)
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(scrolled(padded(col)))
+        lay.setSpacing(0)
+        from kkvim_gui.analysis.model_header import ModelHeader
+
+        statuses = ", ".join(sorted({p.doc["application_status"] for p in self.packages.values()}))
+        self.model_header = ModelHeader(self, session, "КК-ВИМ: сравнение теорий", "Кирхгоф · Уфлянд–Миндлин · Редди",
+                                        "Кирхгоф — существующий решатель; R8/R9 — исследовательская реализация (D-072)",
+                                        ("success", "три пакета прочитаны; ничего не пересчитано"), f"R8/R9: {statuses}", NOTE)
+        lay.addWidget(self.model_header)
+        lay.addWidget(scrolled(padded(col)), 1)
         self.setCentralWidget(central)
         fit_to_screen(self, design=(1200, 860))

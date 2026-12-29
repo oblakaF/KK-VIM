@@ -222,6 +222,16 @@ class AnalysisWindow(QMainWindow):
         """F1 topic of the current tab."""
         return self.tabs.currentWidget().property("helpContext") or None
 
+    def closeEvent(self, event):
+        """A moment reference still computed for this window is stopped with it (no process outlives its window)."""
+        moments = getattr(self, "moments", None)
+        job = getattr(moments, "job", None)
+        if job is not None:
+            moments.timer.stop()
+            job.terminate()
+            moments.job = None
+        super().closeEvent(event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # Narrow window (high Windows scaling): the data note duplicates the badge.

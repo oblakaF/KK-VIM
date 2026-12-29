@@ -121,6 +121,25 @@ ANALYTIC_TEXT = {"SSSS": "Навье (аналитическое решение 
 FEM_WINDOW_TEXT = "Только МКЭ: сходимость по сетке…"
 MODEL_TITLE = "Модель расчёта"
 MODEL_PANEL_NOTE = "Ввод, запуск и ход расчёта модели — ниже; результаты открываются в окне анализа модели."
+# GUI-UX-RECOVERY-01: what the program implements and the scientific status of the chosen model, shown apart (the status of a
+# calculation is shown in «Ход расчёта» and in the analysis window). The statuses are those of MODEL_TEXTS and ROUTE_STATUS, word
+# for word; the reasons restate the status banners of the model windows (D-071 to D-074).
+MODEL_IMPLEMENTATION = {
+    "kirchhoff": "реализована: принятый решатель R3 (SSSS, N = 1) и исследовательские маршруты",
+    "fsdt": "исследовательская реализация (D-072)",
+    "tsdt": "исследовательская реализация (D-072)",
+    "r11": "исследовательская реализация (D-071)",
+    "r10": "исследовательская реализация (D-073)",
+    "r12": "исследовательская реализация (D-074)",
+}
+MODEL_SCIENCE = {  # (status, reason); Kirchhoff–Love: the status of the chosen route (ROUTE_STATUS)
+    "fsdt": ("RESEARCH_ONLY / NOT_QUALIFIED", "утверждённого критерия остановки нет; MAX_HALFSTEPS — не сходимость"),
+    "tsdt": ("RESEARCH_ONLY / NOT_QUALIFIED", "утверждённого критерия остановки нет; MAX_HALFSTEPS — не сходимость"),
+    "r11": ("RESEARCH / NOT_QUALIFIED", "критерии остановки предложены или заданы пользователем, не утверждены"),
+    "r10": ("RESEARCH / NOT_QUALIFIED", "CONVERGED — по неутверждённым числам; энергетических критериев нет"),
+    "r12": ("RESEARCH / NOT_QUALIFIED", "спуск Π_h доказан только при условиях C1–C7"),
+}
+NOT_QUALIFICATION_TIP = "Успешно завершённый расчёт не означает научной квалификации результата."
 R4_MODE_LABEL = "Режим SSSS, N = 2–3"
 R4_MODE_CHOICE = {  # the three modes of N = 2-3: the research continuation only by this explicit choice (D-048.5)
     R4_NORMATIVE: "Один полушаг (D-047)",
@@ -852,9 +871,12 @@ class SetupView(QWidget):
         from kkvim_gui.model.setup_state import MODELS
 
         bar = QWidget()
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(16, 12, 16, 0)
+        outer = QVBoxLayout(bar)
+        outer.setContentsMargins(16, 12, 16, 0)
+        outer.setSpacing(6)
+        lay = QHBoxLayout()
         lay.setSpacing(10)
+        outer.addLayout(lay)
         lay.addWidget(label_with_info(MODEL_TITLE, "param.theory", "cardTitle"))
         self.model_combo = QComboBox()
         set_help(self.model_combo, "param.theory")
@@ -873,7 +895,27 @@ class SetupView(QWidget):
         self.model_details.setToolTip("Политика, допущения и статус модели (полный текст; научный статус показан слева)")
         self.model_details.toggled.connect(self._show_model_details)
         lay.addWidget(self.model_details)
+        statuses = QHBoxLayout()  # the implementation and the scientific status of the chosen model, apart (GUI-UX-RECOVERY-01)
+        statuses.setSpacing(24)
+        self.model_implementation = StatusLabel("neutral", "")
+        self.model_science = StatusLabel("warning", "")
+        for w in (self.model_implementation, self.model_science):
+            w.setWordWrap(True)
+            w.setToolTip(NOT_QUALIFICATION_TIP)
+        statuses.addWidget(self.model_implementation, 1)
+        statuses.addWidget(self.model_science, 2)
+        outer.addLayout(statuses)
         return bar
+
+    def _show_model_status(self, st):
+        """«Реализация модели» and «Научный статус» of the chosen model (Kirchhoff–Love: of the chosen route)."""
+        self.model_implementation.set_status("neutral", f"Реализация модели: {MODEL_IMPLEMENTATION[st.model]}")
+        if st.model == "kirchhoff":
+            kind, text = ROUTE_STATUS[st.scope]
+            self.model_science.set_status(kind, f"Научный статус: {text}")
+        else:
+            status, reason = MODEL_SCIENCE[st.model]
+            self.model_science.set_status("warning", f"Научный статус: {status} — {reason}")
 
     def _show_model_details(self, on):
         panel = self.current_panel()
@@ -922,6 +964,7 @@ class SetupView(QWidget):
             self.model_combo.blockSignals(False)
         kirchhoff = st.model == "kirchhoff"
         self.model_text.setText(MODEL_TEXTS[st.model] + ("" if kirchhoff else ". " + MODEL_PANEL_NOTE))
+        self._show_model_status(st)
         self.pages.setCurrentWidget(self.scroll if kirchhoff else self._panel(st.model))
         self.run_button.setVisible(kirchhoff)
         self.check_text.setVisible(kirchhoff)

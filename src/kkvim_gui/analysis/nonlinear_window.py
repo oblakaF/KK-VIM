@@ -41,11 +41,12 @@ from kkvim_gui.analysis.plot_tools import (
     default_style,
     outcome_identity,
     outcome_meta,
+    relabel_legend,
 )
 from kkvim_gui.analysis.results import Figure, FieldFigure, NodeSelector, RowsModel, fmt, labelled, padded, page, scrolled, table_view, toolbar
 from kkvim_gui.backend import nonlinear_job as nj
 from kkvim_gui.backend import nonlinear_package as npk
-from kkvim_gui.widgets.common import FigureLanguageSwitch, Note, fit_to_screen, label
+from kkvim_gui.widgets.common import FigureLanguageSwitch, fit_to_screen, label
 
 TITLE = "КК-ВИМ — физическая нелинейность (R11), анализ"
 STATUS_BANNER = ("R11, исследовательская реализация (D-071): RESEARCH / NOT_QUALIFIED. Модель ILY-INC-EXP, МППУ → КК-МВИ N = 1. "
@@ -123,6 +124,12 @@ class NLChart(Figure):
         self.plot.setLabel("bottom", xl)
         self.plot.setLabel("left", yl)
         show_marks(self, lang)
+        self.relabel()
+
+    def relabel(self):
+        """The legend on the screen: the short legend of every curve in the figure language (GUI-D03)."""
+        lang = self.session.figure_language
+        relabel_legend(self.plot, {self.items[key]: legend(lang) for key, _, legend, *_ in getattr(self, "specs", ())})
 
     def add_curve(self, key, name, legend, xy, rows, colour, symbol="o", dash="solid", index=0, width=2):
         t = self.session.tokens
@@ -131,6 +138,7 @@ class NLChart(Figure):
         item = self.plot.plot(pen=pen, symbol=symbol, symbolSize=7, symbolBrush=t.get(colour, colour), name=name)
         self.items[key] = item
         self.specs.append((key, name, legend, xy, rows, default_style(index, "solid" if dash == "none" else dash, symbol)))
+        self.relabel()
         return item
 
     def redraw(self):
@@ -297,8 +305,17 @@ class NonlinearAnalysisWindow(QMainWindow):
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.banner = Note(STATUS_BANNER, "info")
-        lay.addWidget(self.banner)
+        from kkvim_gui.analysis.model_header import ModelHeader
+
+        doc = pkg.doc
+        accepted = doc.get("levels_accepted") or 0
+        execution = ("success" if doc["status"] == "COMPLETED_ALL_LEVELS" else "warning" if accepted else "error",
+                     f"{doc['status']} · принято уровней {accepted} из {doc.get('levels_requested', '—')}")
+        self.model_header = ModelHeader(self, session, "КК-ВИМ: анализ R11", pkg.folder.name,
+                                        "R11 ILY-INC-EXP, исследовательская реализация (D-071)", execution, doc["application_status"],
+                                        STATUS_BANNER, protective=not accepted)
+        self.banner = self.model_header.banner
+        lay.addWidget(self.model_header)
         self.report_button = QPushButton("Отчёт…")
         self.report_button.setToolTip("Полный отчёт расчёта: PDF, рисунки, таблицы CSV и манифест с SHA-256")
         self.report_button.clicked.connect(self.choose_report_folder)
