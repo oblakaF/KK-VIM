@@ -26,8 +26,17 @@ NOT_QUALIFICATION = "завершённый расчёт не означает �
 
 
 def short_status(status):
-    """The first word of a status for the narrow badge (RESEARCH_ONLY / NOT_QUALIFIED → RESEARCH_ONLY)."""
-    return str(status).split(" ")[0].split("/")[0].strip() or str(status)
+    """The scientific status for the narrow badge: the first word of each status (RESEARCH_ONLY / NOT_QUALIFIED →
+    RESEARCH_ONLY), without the label of the models before «:» (R8/R9: RESEARCH_ONLY → RESEARCH_ONLY, not R8); several
+    different statuses are all shown (U-4)."""
+    text = str(status)
+    body = text.split(":", 1)[1] if ":" in text else text
+    words = []
+    for part in body.split(","):
+        word = part.strip().split(" ")[0].split("/")[0].strip()
+        if word and word not in words:
+            words.append(word)
+    return " · ".join(words) or text
 
 
 class ModelHeader(QWidget):

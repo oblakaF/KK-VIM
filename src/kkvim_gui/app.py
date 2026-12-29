@@ -144,6 +144,24 @@ class GuiApplication:
     def _folder_key(kind, folder):
         return (kind, str(Path(folder).resolve()))
 
+    @staticmethod
+    def _content(*folders):
+        """SHA-256 of the bytes of every file of the folders (relative names included), read BEFORE the package is validated:
+        a window is reused only when its package is validated again and these bytes are equal; a change during the
+        validation gives another value at the next opening, never the reuse of a window of other data. The digest of a
+        manifest is not trusted as the identity of a package (GUI-UX-RECOVERY-FIX-01, U-2/U-3)."""
+        import hashlib
+
+        digest = hashlib.sha256()
+        for folder in folders:
+            root = Path(folder).resolve()
+            digest.update(str(root).encode("utf-8") + b"\0")
+            for path in sorted(p for p in root.rglob("*") if p.is_file()):
+                data = path.read_bytes()
+                digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0" + str(len(data)).encode() + b"\0")
+                digest.update(data)
+        return digest.hexdigest()
+
     def open_saved(self, folder=None):
         """«Открыть сохранённый расчёт…»: the analysis window of a saved result folder (GUI package or CLI folder); the
         values are read from the files and never recomputed (``backend.saved_run``)."""
@@ -172,13 +190,14 @@ class GuiApplication:
         if vk_package.is_package(folder):  # R10 / R12 (D-073, D-074): their own analysis window, never the linear one
             return self.open_vk_package(folder)
         try:
+            content = self._content(folder)  # before the validation (see _content)
             outcome = saved_run.load(folder)
         except (saved_run.SavedRunError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт не открыт", f"Папка не открыта как сохранённый расчёт: {exc}")
             return None
         record = saved_run.saved_record(outcome, folder)
         return self._open(self._folder_key("saved", folder),
-                          lambda: AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record))
+                          lambda: AnalysisWindow(self.session, saved_run.summary_rows(outcome), run=record), content)
 
     def open_fem(self):
         """«Независимый МКЭ (Морли)…»: the FEM-only input-and-run window (linear Kirchhoff-Love, SSSS and CCCC)."""
@@ -195,12 +214,13 @@ class GuiApplication:
         self.fem_window.activateWindow()
         return self.fem_window
 
-    def open_fem_result(self, record):
-        """The window of one FEM record (computed in this session or read from a package)."""
+    def open_fem_result(self, record, content=None):
+        """The window of one FEM record (computed in this session or read from a package; ``content``: the bytes of the
+        validated package, see _content)."""
         from kkvim_gui.analysis.fem_view import FemResultWindow
 
         key = ("fem", str(Path(record["folder"]).resolve()) if record.get("folder") else id(record))
-        return self._open(key, lambda: FemResultWindow(self.session, record))
+        return self._open(key, lambda: FemResultWindow(self.session, record), content)
 
     def open_fem_package(self, folder):
         from PySide6.QtWidgets import QMessageBox
@@ -208,11 +228,12 @@ class GuiApplication:
         from kkvim_gui.backend import fem_job
 
         try:
+            content = self._content(folder)  # before the validation (see _content)
             record = fem_job.load_package(folder)
         except (fem_job.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Пакет МКЭ не открыт", f"Папка не открыта как пакет МКЭ: {exc}")
             return None
-        return self.open_fem_result(record)
+        return self.open_fem_result(record, ("package", content))
 
     def open_shear(self):
         """«Теории пластин (R8/R9)…»: the input-and-run window of Kirchhoff / Uflyand–Mindlin / Reddy (D-072)."""
@@ -282,18 +303,17 @@ class GuiApplication:
         """The analysis window of a saved R8/R9 package (values read from its files, nothing recomputed)."""
         from PySide6.QtWidgets import QMessageBox
 
-        from kkvim_gui.analysis.shear_window import open_package
+        from kkvim_gui.analysis.shear_window import ShearAnalysisWindow
         from kkvim_gui.backend import shear_package
 
-        existing = self._reusable(self._folder_key("shear", folder))
-        if existing is not None:
-            return self._raise(existing)
-        try:
-            window = open_package(self.session, folder, self.shear_workspace)
+        try:  # validated at every opening, also when its window is open (U-2)
+            content = self._content(folder)
+            package = shear_package.load(folder)
         except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R8/R9 не открыт", f"Папка не открыта как пакет R8/R9: {exc}")
             return None
-        return self._open(self._folder_key("shear", folder), lambda: window)
+        return self._open(self._folder_key("shear", folder),
+                          lambda: ShearAnalysisWindow(self.session, package, self.shear_workspace), content)
 
     def open_shear_comparison(self, kirchhoff_folder, fsdt_folder, tsdt_folder):
         """The comparison window of Kirchhoff, Uflyand–Mindlin and Reddy for one case (three saved packages)."""
@@ -302,16 +322,19 @@ class GuiApplication:
         from kkvim_gui.analysis.shear_compare import ComparisonWindow
         from kkvim_gui.backend import shear_package
 
-        key = ("comparison", *(str(Path(f).resolve()) for f in (kirchhoff_folder, fsdt_folder, tsdt_folder)))
-        existing = self._reusable(key)
-        if existing is not None:
-            return self._raise(existing)
-        try:
-            window = ComparisonWindow(self.session, kirchhoff_folder, fsdt_folder, tsdt_folder)
+        folders = (kirchhoff_folder, fsdt_folder, tsdt_folder)
+        key = ("comparison", *(str(Path(f).resolve()) for f in folders))
+        try:  # the three packages are read and validated by the window itself, at every opening (U-2)
+            content = self._content(*folders)
+            window = ComparisonWindow(self.session, *folders)
         except (shear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Сравнение не открыто", str(exc))
             return None
-        return self._open(key, lambda: window)
+        existing = self._reusable(key, content)
+        if existing is not None:  # the same validated bytes: the open window is raised, the new one is not shown
+            window.deleteLater()
+            return self._raise(existing)
+        return self._open(key, lambda: window, content)
 
     def open_nonlinear(self):
         """«Физическая нелинейность (R11)…»: the one input-and-run window of the nonlinear mode (D-071)."""
@@ -332,18 +355,17 @@ class GuiApplication:
         """The analysis window of a saved R11 package (values read from its files, nothing recomputed)."""
         from PySide6.QtWidgets import QMessageBox
 
-        from kkvim_gui.analysis.nonlinear_window import open_package
+        from kkvim_gui.analysis.nonlinear_window import NonlinearAnalysisWindow
         from kkvim_gui.backend import nonlinear_package
 
-        existing = self._reusable(self._folder_key("r11", folder))
-        if existing is not None:
-            return self._raise(existing)
-        try:
-            window = open_package(self.session, folder, self.nonlinear_workspace)
+        try:  # validated at every opening, also when its window is open (U-2)
+            content = self._content(folder)
+            package = nonlinear_package.load(folder)
         except (nonlinear_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R11 не открыт", f"Папка не открыта как пакет R11: {exc}")
             return None
-        return self._open(self._folder_key("r11", folder), lambda: window)
+        return self._open(self._folder_key("r11", folder),
+                          lambda: NonlinearAnalysisWindow(self.session, package, self.nonlinear_workspace), content)
 
     def open_vk(self, model):
         """«Геометрическая нелинейность (R10)…» / «Физическая и геометрическая нелинейность (R12)…»: the input-and-run window."""
@@ -366,19 +388,18 @@ class GuiApplication:
         """The analysis window of a saved R10 / R12 package (values read from its files, nothing recomputed)."""
         from PySide6.QtWidgets import QMessageBox
 
-        from kkvim_gui.analysis.vk_window import open_package
+        from kkvim_gui.analysis.vk_window import VKAnalysisWindow
         from kkvim_gui.backend import vk_package
 
         family = vk_package.family_of(folder)
-        existing = self._reusable(self._folder_key("vk", folder))
-        if existing is not None:
-            return self._raise(existing)
-        try:
-            window = open_package(self.session, folder, self.vk_workspace.get(family or "R10"))
+        try:  # validated at every opening, also when its window is open (U-2)
+            content = self._content(folder)
+            package = vk_package.load(folder)
         except (vk_package.PackageError, OSError, KeyError, ValueError) as exc:
             QMessageBox.warning(self.main_window, "Расчёт R10 / R12 не открыт", f"Папка не открыта как пакет R10 / R12: {exc}")
             return None
-        return self._open(self._folder_key("vk", folder), lambda: window)
+        workspace = self.vk_workspace.get(family or "R10")
+        return self._open(self._folder_key("vk", folder), lambda: VKAnalysisWindow(self.session, package, workspace), content)
 
     def open_series(self, series_id):
         """The «Нагрузка — прогиб» window of a finished load series."""
@@ -1445,12 +1466,21 @@ def installation_record():
             "help_articles": len(load_articles()), "benchmarks_payload_ok": bool(benchmarks.load())}
 
 
+def _in_computing_process(multiprocessing):
+    """True in a process started by multiprocessing, already while "spawn" imports the main module again: the name of the
+    process and ``_inheriting`` are set before that import, ``parent_process()`` only after it (GUI-UX-RECOVERY-FIX-01, U-1)."""
+    process = multiprocessing.current_process()
+    return process.name != "MainProcess" or bool(getattr(process, "_inheriting", False))
+
+
 def main(argv=None):
     import multiprocessing
 
-    if multiprocessing.parent_process() is not None:
+    if _in_computing_process(multiprocessing):
         # The computing process (multiprocessing, "spawn") imports the main module again; a launcher that calls main() without
         # the ``if __name__ == "__main__"`` guard would otherwise open one more application per calculation (GUI-UX-RECOVERY-01).
+        # Returning helps only a plain ``main()`` call: an unguarded ``sys.exit(main())`` still ends the computing process at
+        # the import, so its calculation fails; the supported launchers (``python -m kkvim_gui``, kkvim-gui.exe) are guarded.
         return 0
     args, qt_args = parse_args(sys.argv[1:] if argv is None else argv)
     app = create_qapplication(qt_args)
