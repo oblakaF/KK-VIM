@@ -237,7 +237,8 @@ def test_a_precision_below_the_arithmetic_is_an_execution_failure():
     assert r.half_steps_completed == 2 and r.steps[2].qr_executed is False and r.steps[2].status == n23.CERTIFICATE_EXECUTION_FAILURE
 
 
-@pytest.mark.parametrize("settings, kind", [(sc.CertificateSettings(time_limit_s=0.0), sc.TIME_LIMIT),
+# a limit must be finite and > 0 (CertificateSettings refuses 0 at construction): the smallest positive time limit exhausts the budget
+@pytest.mark.parametrize("settings, kind", [(sc.CertificateSettings(time_limit_s=1e-12), sc.TIME_LIMIT),
                                             (sc.CertificateSettings(memory_limit_mb=1.0), sc.MEMORY_LIMIT)])
 def test_an_exhausted_budget_is_an_execution_failure(settings, kind):
     if kind == sc.MEMORY_LIMIT and sc.peak_memory_mb() is None:

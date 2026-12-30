@@ -942,14 +942,16 @@ def certificate_record(result, settings) -> dict:
     summary = {"outcome": outcome, "certified_rows": (document or {}).get("certified_rows", 0), "rows": len(rows),
                "failure_kind": failure.get("kind"), "failure_reason": failure.get("reason"), "bits_P": settings.bits,
                "certificate_s": timing.get("certificate_s"), "binary64_s_total": timing.get("binary64_s_total"),
-               "peak_memory_mb": timing.get("certificate_peak_memory_mb")}
+               "peak_memory_mb": timing.get("certificate_peak_memory_mb"),
+               "memory_measurement": timing.get("certificate_memory_measurement")}
     if document is None:
         text = (f"Сертификат D-075 не вычислялся: расчёт остановился до полушага s = 3 ({result.status}); s ≥ 3 не открывался. "
                 f"Время binary64 {summary['binary64_s_total']} с")
     else:
         text = (f"Сертификат D-075: {outcome}; строк CERTIFIED {summary['certified_rows']} из {summary['rows']}; P = {settings.bits} бит; "
                 f"время сертификата {summary['certificate_s']} с, binary64 {summary['binary64_s_total']} с (измерены раздельно)"
-                + (f"; отказ исполнения {failure.get('kind')}: {failure.get('reason')}" if failure else ""))
+                + (f"; отказ исполнения {failure.get('kind')}: {failure.get('reason')}" if failure else "")
+                + (f"; {document['memory_note']}" if document.get("memory_note") else ""))
     summary["text"] = text
     return {"document": document, "timing": timing, "summary": summary}
 
@@ -975,10 +977,28 @@ class MomentsUnavailable(Exception):
     """The moments of an outcome are not computed (the message is the reason, for the user)."""
 
 
+R6_REFUSED_D075 = ("D-077.2: результат сертифицированного продолжения D-075 (CCCC N = 2–6, s ≥ 3) не передаётся в постобработку R6 "
+                   "(D-070): моменты и напряжения этого поля не вычисляются, не показываются и не выгружаются")
+
+
+def r6_refusal(outcome) -> str | None:
+    """The reason why the field of ``outcome`` never enters R6, or None. D-077.2 forbids connecting D-075 to R6: a run of the
+    certified continuation (a fresh one or one read back from a saved result: the same request, decisions and certificate) is
+    refused whatever its status or the half-step it stopped at; every other route keeps R6 as before."""
+    request = getattr(outcome, "request", None)
+    if (bool(getattr(request, "certified", False)) or getattr(outcome, "certificate", None) is not None
+            or any(d in CERTIFIED_DECISIONS for d in (getattr(outcome, "decisions", None) or ()))):
+        return R6_REFUSED_D075
+    return None
+
+
 def outcome_moments(outcome: RunOutcome):
     """kkvim.moments.MomentsResult of the outcome's stored field (read-only arrays); MomentsUnavailable with the reason."""
     from kkvim import moments as km
 
+    refusal = r6_refusal(outcome)
+    if refusal is not None:
+        raise MomentsUnavailable(refusal)
     request = outcome.request
     bc = km.BC_OF_SUPPORTS.get(request.supports)
     if outcome.w is None:
@@ -1019,6 +1039,9 @@ def moment_files(outcome: RunOutcome, z: float | None = None) -> dict:
     """{"csv_name", "csv", "json"} of the outcome: the text of kkvim.cli_moments (the CLI files) for this field."""
     from kkvim import cli_moments
 
+    refusal = r6_refusal(outcome)
+    if refusal is not None:
+        raise MomentsUnavailable(refusal)
     r = outcome.request
     if outcome.w is None:
         raise MomentsUnavailable("поле прогиба не вычислено: моментов и напряжений нет")

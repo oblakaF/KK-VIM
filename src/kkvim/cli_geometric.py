@@ -18,6 +18,7 @@ ERROR_NONFINITE at a level; 4 saving failed; 5 internal error; 6 a protective st
 DIVERGING, RESTRICTED_NOT_SPD, LOAD_STEP_TOO_LARGE, ERROR_INADMISSIBLE_START; the loading stopped there); 130 interrupted.
 """
 
+import hashlib
 import json
 import math
 import sys
@@ -278,6 +279,8 @@ def result_texts(args, argv, result) -> dict:
         "open_questions": ["Q-R10-H1", "Q-R10-H2", "Q-R10-2", "Q-R10-3", "Q-R10-4", "Q-R89-1", "Q-118"],
         "files": sorted(texts),
     }
+    # SHA-256 of the bytes of every other file (written as UTF-8 without newline translation): the reader refuses a changed file
+    document["file_sha256"] = {name: hashlib.sha256(texts[name].encode("utf-8")).hexdigest() for name in sorted(texts)}
     texts[cli.RESULT] = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False, default=_f) + "\n"
     return texts
 

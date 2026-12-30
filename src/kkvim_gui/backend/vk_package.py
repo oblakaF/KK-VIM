@@ -7,6 +7,7 @@ headers: the analysis window shows exactly what the package holds. A level that 
 """
 
 import csv
+import hashlib
 import json
 import math
 from dataclasses import dataclass, field
@@ -64,6 +65,66 @@ class PackageError(ValueError):
     pass
 
 
+# The stored SI unit of every node quantity of the field files, as kkvim.geometric.results.FIELD_COLUMNS (R10) and
+# kkvim.combined.results.FIELD_COLUMNS (R12) write them (unchanged since schema /1; the GUI does not import kkvim): a field file
+# whose header names another quantity or another unit is refused, never displayed with a wrong unit.
+FIELD_UNITS = {
+    "R10": {"w": "m", "F": "N·m", "Nx": "N/m", "Ny": "N/m", "Nxy": "N/m", "Mx": "N", "My": "N", "Mxy": "N", "kx": "1/m", "ky": "1/m",
+            "kxy": "1/m", "sigma_x_membrane": "Pa", "sigma_y_membrane": "Pa", "tau_xy_membrane": "Pa", "sigma_x_bottom": "Pa",
+            "sigma_y_bottom": "Pa", "tau_xy_bottom": "Pa", "sigma_x_top": "Pa", "sigma_y_top": "Pa", "tau_xy_top": "Pa",
+            "sigma_vm_bottom": "Pa", "sigma_vm_top": "Pa"},
+    "R12": {"w": "m", "u": "m", "v": "m", "eps_x0": "1", "eps_y0": "1", "gamma_xy0": "1", "kx": "1/m", "ky": "1/m", "kxy": "1/m",
+            "Nx": "N/m", "Ny": "N/m", "Nxy": "N/m", "Mx": "N", "My": "N", "Mxy": "N", "e_i_bottom": "1", "e_i_top": "1", "e_i_max": "1",
+            "Es_over_E0_min": "1", "sigma_i_bottom": "Pa", "sigma_i_top": "Pa", "sigma_x_membrane": "Pa", "sigma_y_membrane": "Pa",
+            "tau_xy_membrane": "Pa", "sigma_x_bottom": "Pa", "sigma_y_bottom": "Pa", "tau_xy_bottom": "Pa", "sigma_x_top": "Pa",
+            "sigma_y_top": "Pa", "tau_xy_top": "Pa"},
+}
+FIELD_REQUIRED = {"R10": ("w", "F"), "R12": ("w", "u", "v")}  # the unknowns of the model: a field file without one is refused
+NODE_COLUMNS = ("i", "j", "x [m]", "y [m]")
+
+# integrity of the files of a package (``Package.integrity``); a package without checksums is still read, as before, and marked as
+# such: its trust is not raised to the level of a verified one
+INTEGRITY_VERIFIED = "SHA256_VERIFIED"
+INTEGRITY_LEGACY = "LEGACY_NO_CHECKSUMS"
+INTEGRITY_TEXT = {INTEGRITY_VERIFIED: "файлы пакета проверены по SHA-256 из result.json",
+                  INTEGRITY_LEGACY: "пакет без контрольных сумм (записан до их введения): целостность файлов не проверена"}
+
+
+def _grid_size(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise PackageError(f"result.json: {name} = {value!r} — ожидалось целое число ≥ 1")
+    return value
+
+
+def _field_header(header, family, file):
+    """[(key, column index)] of the node quantities; refuses a header that is not the one of the model (names, units, order of i, j, x, y)."""
+    if tuple(header[:4]) != NODE_COLUMNS:
+        raise PackageError(f"{file}: заголовок должен начинаться с {', '.join(NODE_COLUMNS)}, получено {', '.join(header[:4])}")
+    units = FIELD_UNITS[family]
+    out, seen = [], set()
+    for k, column in enumerate(header[4:], start=4):
+        name, sep, unit = column.partition(" [")
+        if not sep or not unit.endswith("]") or name not in units:
+            raise PackageError(f"{file}: неизвестный столбец {column!r} поля {family}")
+        if unit[:-1] != units[name]:
+            raise PackageError(f"{file}: столбец {name} в единицах [{unit[:-1]}], ожидалось [{units[name]}]")
+        if name in seen:
+            raise PackageError(f"{file}: столбец {name} повторяется")
+        seen.add(name)
+        out.append((name, k))
+    missing = [name for name in FIELD_REQUIRED[family] if name not in seen]
+    if missing:
+        raise PackageError(f"{file}: нет обязательных величин {', '.join(missing)}")
+    return out
+
+
+def _axis(values, length, name, file):
+    """The coordinates of one axis (one per index); first 0, strictly increasing, last = the length of the plate."""
+    if values[0] != 0.0 or not np.all(np.diff(values) > 0) or not math.isclose(values[-1], length, rel_tol=1e-12, abs_tol=0.0):
+        raise PackageError(f"{file}: координаты {name} не образуют сетку от 0 до {length!r} м по возрастанию индекса")
+    return values
+
+
 def _number(text):
     if text is None or text == "":
         return math.nan
@@ -108,6 +169,7 @@ class Package:
     inner: tuple = ()
     attempts: tuple = ()
     _fields: dict = field(default_factory=dict)
+    integrity: str = INTEGRITY_LEGACY
 
     @property
     def levels(self):
@@ -142,17 +204,53 @@ class Package:
             lv = self.level(index)
             if not lv.get("files"):
                 raise PackageError(f"у уровня {index} нет поля")
-            header, rows = read_csv(self.folder / lv["files"]["fields"])
-            data = np.array(rows, dtype=float)
-            nx, ny = self.value("n_x"), self.value("n_y")
-            if data.shape[0] != (nx + 1) * (ny + 1):
-                raise PackageError(f"{lv['files']['fields']}: ожидалось {(nx + 1) * (ny + 1)} строк, получено {data.shape[0]}")
-            out = {}
-            for k, name in enumerate(header):
-                out[name.split(" [")[0]] = data[:, k].reshape(nx + 1, ny + 1)
-            out["x"], out["y"] = out["x"][:, 0].copy(), out["y"][0, :].copy()
-            self._fields[index] = out
+            self._fields[index] = self._read_field(lv["files"]["fields"])
         return self._fields[index]
+
+    def _read_field(self, file) -> dict:
+        """The field file assembled by its (i, j) and validated before any display (post-audit hardening): header and units of
+        the model, every value a finite number, (i, j) integer, in range, unique and complete, coordinates of the grid of the
+        package. A file that fails is refused with the reason; nothing is reordered silently or shown in part."""
+        header, rows = read_csv(self.folder / file)
+        nx, ny = _grid_size(self.value("n_x"), "n_x"), _grid_size(self.value("n_y"), "n_y")
+        columns = _field_header(header, self.family, file)
+        expected = (nx + 1) * (ny + 1)
+        if len(rows) != expected:
+            raise PackageError(f"{file}: ожидалось {expected} строк, получено {len(rows)}")
+        for r, row in enumerate(rows, start=1):
+            if len(row) != len(header) or any(isinstance(v, (bool, str)) for v in row):
+                raise PackageError(f"{file}: строка {r} — не {len(header)} чисел")
+        data = np.array(rows, dtype=float)
+        bad = ~np.isfinite(data)
+        if bad.any():
+            r, k = (int(v) for v in np.argwhere(bad)[0])
+            raise PackageError(f"{file}: строка {r + 1}, столбец {header[k]} — не конечное число (обязательное значение)")
+        i, j = data[:, 0], data[:, 1]
+        if np.any(i != np.round(i)) or np.any(j != np.round(j)):
+            raise PackageError(f"{file}: индексы i, j должны быть целыми")
+        i, j = i.astype(int), j.astype(int)
+        if i.min() < 0 or i.max() > nx or j.min() < 0 or j.max() > ny:
+            raise PackageError(f"{file}: индексы вне сетки 0…{nx} × 0…{ny}")
+        seen = np.zeros((nx + 1, ny + 1), dtype=int)
+        np.add.at(seen, (i, j), 1)
+        if np.any(seen != 1):
+            raise PackageError(f"{file}: узлы (i, j) повторяются или пропущены ({int(np.sum(seen > 1))} повторов, "
+                               f"{int(np.sum(seen == 0))} пропусков)")
+
+        def grid(k):
+            out = np.empty((nx + 1, ny + 1))
+            out[i, j] = data[:, k]
+            return out
+
+        X, Y = grid(2), grid(3)
+        if np.any(X != X[:, :1]) or np.any(Y != Y[:1, :]):
+            raise PackageError(f"{file}: координата x зависит не только от i или y не только от j")
+        out = {"i": grid(0), "j": grid(1)}
+        for name, k in columns:
+            out[name] = grid(k)
+        out["x"] = _axis(X[:, 0].copy(), self.value("a"), "x", file)
+        out["y"] = _axis(Y[0, :].copy(), self.value("b"), "y", file)
+        return out
 
     def quantities(self):
         """Field quantities of the package (from the header of the first field file)."""
@@ -179,13 +277,28 @@ def load(folder) -> Package:
     missing = [name for name in doc.get("files", []) if not (folder / name).is_file()]
     if missing:
         raise PackageError(f"в папке нет файлов пакета: {', '.join(missing)}")
-    pkg = Package(folder, doc, family)
+    pkg = Package(folder, doc, family, integrity=_check_files(folder, doc))
     if doc.get("levels"):
         pkg.load_deflection = read_csv(folder / "load_deflection.csv")
         pkg.outer = read_csv(folder / "history_outer.csv")
         pkg.inner = read_csv(folder / "history_inner.csv")
         pkg.attempts = read_csv(folder / "attempts.csv")
     return pkg
+
+
+def _check_files(folder: Path, doc: dict) -> str:
+    """INTEGRITY_VERIFIED if every file of the package has the SHA-256 written in result.json (PackageError otherwise);
+    INTEGRITY_LEGACY for a package written before the checksums (read as before, its trust is not raised)."""
+    sums = doc.get("file_sha256")
+    if sums is None:
+        return INTEGRITY_LEGACY
+    names = doc.get("files", [])
+    if not isinstance(sums, dict) or sorted(sums) != sorted(names):
+        raise PackageError("result.json: контрольные суммы file_sha256 не соответствуют списку файлов пакета")
+    changed = [name for name in names if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sums[name]]
+    if changed:
+        raise PackageError(f"файлы пакета изменены или повреждены после сохранения (SHA-256 не совпадает): {', '.join(changed)}")
+    return INTEGRITY_VERIFIED
 
 
 def display_values(pkg: Package, index, key):
@@ -240,6 +353,7 @@ def identity(pkg: Package, index=None) -> str:
            f"σ_s = {pkg.value('sigma_s')!r} Pa, e_s = {pkg.value('e_s')!r}")
     base = (f"{pkg.family} {pkg.boundary['label']}, VIM-1 (N = 1); a = {pkg.value('a')!r} m, b = {pkg.value('b')!r} m, t = {pkg.t!r} m, {mat}; "
             f"сетка {inp['n_x']} × {inp['n_y']}")
+    base += f"; {INTEGRITY_TEXT[pkg.integrity]}"
     if index is None:
         return base + f"; статус {pkg.doc['status']}"
     lv = pkg.level(index)

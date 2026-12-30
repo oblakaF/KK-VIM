@@ -80,6 +80,33 @@ class CertificateSettings:
     memory_limit_mb: float = 4096.0  # peak working set of the process, checked between operations (not preemptive)
     max_refinement_iterations: int = 400  # of the centre x_k; any rational x_k gives a valid bound (REV-2), only rho changes
 
+    def __post_init__(self):
+        # API boundary (post-audit hardening): a NaN limit would never trigger (every comparison with NaN is False), an infinite
+        # or non-positive one is no limit; such settings are refused before any run instead of silently disabling a budget.
+        for name in ("time_limit_s", "memory_limit_mb"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise CertificateSettingsError(f"CertificateSettings.{name} must be a finite number > 0, got {value!r}")
+
+
+class CertificateSettingsError(ValueError):
+    """Invalid engineering parameters of the certificate (D-075.2): refused at construction, nothing is run."""
+
+
+# the memory budget of a run as measured (``Budget.memory_measurement``): only MEASURED means that every check compared the
+# measured peak with the limit; otherwise the limit was NOT verified (it is never reported as passed)
+MEMORY_MEASURED = "MEASURED"
+MEMORY_UNAVAILABLE = "UNAVAILABLE"  # no check could measure the peak memory of the process
+MEMORY_PARTIAL = "PARTIAL"  # some checks could not measure it
+MEMORY_NOT_CHECKED = "NOT_CHECKED"  # no check was made
+MEMORY_NOTES = {
+    MEMORY_UNAVAILABLE: "пиковая память процесса не измерена (измерение недоступно): предел памяти сертификата не проверен; "
+                        "это не означает, что бюджет памяти соблюдён",
+    MEMORY_PARTIAL: "пиковая память процесса измерена не при каждой проверке: предел памяти проверен не везде; "
+                    "это не означает, что бюджет памяти соблюдён",
+    MEMORY_NOT_CHECKED: "проверок памяти не было: предел памяти сертификата не проверен",
+}
+
 
 # --- outward rounding, logs and printing of rationals ---------------------------------------------------------------------------------
 
@@ -395,15 +422,27 @@ class Budget:
         self.settings = settings
         self.started = time.perf_counter()
         self.peak_mb = None
+        self.memory_checks = 0  # checks of the memory budget made
+        self.memory_unmeasured = 0  # of them without a measurement of the peak (the limit was not compared)
 
     def elapsed(self) -> float:
         return time.perf_counter() - self.started
+
+    def memory_measurement(self) -> str:
+        if self.memory_checks == 0:
+            return MEMORY_NOT_CHECKED
+        if self.memory_unmeasured == 0:
+            return MEMORY_MEASURED
+        return MEMORY_UNAVAILABLE if self.memory_unmeasured == self.memory_checks else MEMORY_PARTIAL
 
     def check(self, where: str) -> None:
         if self.elapsed() > self.settings.time_limit_s:
             raise CertificateFailure(TIME_LIMIT, f"{where}: время сертификата {self.elapsed():.1f} с > {self.settings.time_limit_s} с")
         peak = peak_memory_mb()
-        if peak is not None:
+        self.memory_checks += 1
+        if peak is None:  # unknown memory: recorded as not measured, never as a pass of the budget
+            self.memory_unmeasured += 1
+        else:
             self.peak_mb = peak
             if peak > self.settings.memory_limit_mb:
                 raise CertificateFailure(MEMORY_LIMIT, f"{where}: пиковая память процесса {peak:.0f} МБ > {self.settings.memory_limit_mb} МБ")
@@ -713,6 +752,7 @@ class ExactSequence:
         row["seconds"] = round(time.perf_counter() - t0, 3)
         self.budget.check(f"строка s = {s}")
         row["peak_memory_mb"] = self.budget.peak_mb
+        row["memory_measurement"] = self.budget.memory_measurement()
         self.rows.append(row)
         self.row_data.append({"Vint": hs.get("Vint"), "Delta": hs.get("Delta")})
         return row
@@ -889,7 +929,12 @@ class SequenceCertificate:
             "version": VERSION, "decision": DECISION, "run_record": self.record, "run_sha256": self.run_sha256,
             "settings": asdict(self.settings), "start": self.seq.start, "rows": rows, "certified_rows": certified,
             "binding": self.binding, "e3": [self.e3[k] for k in sorted(self.e3)], "e4": {str(k): v for k, v in sorted(self.e4.items())},
-            "seconds_total": round(self.budget.elapsed(), 3), "peak_memory_mb": self.budget.peak_mb, "failure": self.failure,
+            "seconds_total": round(self.budget.elapsed(), 3), "peak_memory_mb": self.budget.peak_mb,
+            "memory_measurement": self.budget.memory_measurement(),
+            "memory_limit_verified": self.budget.memory_measurement() == MEMORY_MEASURED,
+            **({"memory_note": MEMORY_NOTES[self.budget.memory_measurement()]}
+               if self.budget.memory_measurement() != MEMORY_MEASURED else {}),
+            "failure": self.failure,
             "statement": "E-1, E-2 — сертификат rank w_h⁽ˢ⁾ = N точной дискретной последовательности O4-h этого запуска (D-075.1, уровень Б); "
                          "не ранг сохранённых binary64-множителей, не точность траектории, не сходимость. Отказ не доказывает потерю ранга.",
         }

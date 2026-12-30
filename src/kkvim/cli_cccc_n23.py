@@ -23,7 +23,9 @@ Exit codes (Policy 5): 0 - the half-steps asked for (1 or 2) done (not convergen
 failure of the certificate of s >= 3 (CERTIFICATE_EXECUTION_FAILURE); 130 - interrupted by the user. Exit 0 is never convergence.
 """
 
+import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -126,13 +128,24 @@ FACTOR_ROLES = ("T", "R", "G", "A", "B", "C", "C_L", "E", "F", "V", "companion")
 CERTIFICATE_DEFAULTS = cn.CertificateSettings()
 
 
+def positive_finite(text: str) -> float:
+    """argparse type of a resource limit of the certificate: a finite number > 0 (NaN, ±inf and ≤ 0 are usage errors, exit 2)."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"ожидалось число, задано {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"предел должен быть конечным числом больше нуля, задано {text!r}")
+    return value
+
+
 def add_certificate_arguments(run) -> None:
     """The engineering parameters of the certificate of s >= 3 (D-075.2, level V); fixed before the run and written into the record."""
     run.add_argument("--certificate-bits", type=int, default=CERTIFICATE_DEFAULTS.bits, metavar="P",
                      help=f"точность центров сертификата s ≥ 3, бит (по умолчанию {CERTIFICATE_DEFAULTS.bits}); повтор с другим P — новый расчёт")
-    run.add_argument("--certificate-time-limit", type=float, default=CERTIFICATE_DEFAULTS.time_limit_s, metavar="SECONDS",
+    run.add_argument("--certificate-time-limit", type=positive_finite, default=CERTIFICATE_DEFAULTS.time_limit_s, metavar="SECONDS",
                      help=f"предел времени сертификата, с (по умолчанию {CERTIFICATE_DEFAULTS.time_limit_s:g}); превышение — отказ исполнения")
-    run.add_argument("--certificate-memory-limit", type=float, default=CERTIFICATE_DEFAULTS.memory_limit_mb, metavar="MB",
+    run.add_argument("--certificate-memory-limit", type=positive_finite, default=CERTIFICATE_DEFAULTS.memory_limit_mb, metavar="MB",
                      help=f"предел пиковой памяти процесса, МБ (по умолчанию {CERTIFICATE_DEFAULTS.memory_limit_mb:g}); превышение — отказ исполнения")
 
 
@@ -181,6 +194,8 @@ def timing_document(result) -> dict:
     return {"binary64_s_by_half_step": {str(step.s): step.seconds for step in result.steps if step.seconds is not None},
             "binary64_s_total": round(sum(step.seconds or 0.0 for step in result.steps), 6),
             "certificate_s": timing.get("certificate_s"), "certificate_peak_memory_mb": record.get("peak_memory_mb"),
+            "certificate_memory_measurement": record.get("memory_measurement"),
+            "certificate_memory_limit_verified": bool(record.get("memory_limit_verified")),
             "note": "время binary64 и время сертификата измерены раздельно; сертификат вычисляется только при K ≥ 3"}
 
 

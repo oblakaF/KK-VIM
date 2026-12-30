@@ -15,6 +15,7 @@ ERROR_NONFINITE or ERROR_ENERGY_INCREASE; 4 saving; 5 internal error; 6 a protec
 interrupted.
 """
 
+import hashlib
 import json
 import math
 import sys
@@ -272,6 +273,8 @@ def result_texts(args, argv, result) -> dict:
         "open_questions": ["Q-R12-1", "Q-R12-2", "Q-R12-3", "H-R12-1", "BK-R12-1", "BK-R12-2", "BK-R12-3", "BK-R12-4", "Q-R89-1"],
         "files": sorted(texts),
     }
+    # SHA-256 of the bytes of every other file (written as UTF-8 without newline translation): the reader refuses a changed file
+    document["file_sha256"] = {name: hashlib.sha256(texts[name].encode("utf-8")).hexdigest() for name in sorted(texts)}
     texts[cli.RESULT] = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False, default=_f) + "\n"
     return texts
 

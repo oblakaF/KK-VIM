@@ -640,7 +640,9 @@ def _continue(steps: list, a: float, b: float, D: float, q: float, n_x: int, n_y
         body = cert.summary() if cert is not None else {"version": seqcert.VERSION, "decision": seqcert.DECISION, "run_record": record,
                                                         "run_sha256": seqcert.record_sha256(record), "settings": seqcert.asdict(settings),
                                                         "start": None, "rows": [], "certified_rows": 0, "binding": [], "e3": [], "e4": {},
-                                                        "seconds_total": None, "peak_memory_mb": None}
+                                                        "seconds_total": None, "peak_memory_mb": None,
+                                                        "memory_measurement": seqcert.MEMORY_NOT_CHECKED, "memory_limit_verified": False,
+                                                        "memory_note": seqcert.MEMORY_NOTES[seqcert.MEMORY_NOT_CHECKED]}
         if cert is not None:
             cert.failure = failure
             body["failure"] = failure

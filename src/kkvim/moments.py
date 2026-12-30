@@ -79,8 +79,16 @@ def _positive(name, value):
     return value
 
 
+def _real(value, what="the field"):
+    """A real float array of ``value``; a complex input is refused BEFORE the conversion (float() would drop the imaginary part)."""
+    array = np.asarray(value)
+    if np.iscomplexobj(array):
+        raise MomentsInputError(f"{what} is complex-valued: real values are required (static, real-valued problem)")
+    return np.asarray(array, dtype=float)
+
+
 def _moved(f, axis):
-    f = np.asarray(f, dtype=float)
+    f = _real(f)
     if f.ndim < 1 or f.shape[axis] < MIN_INTERVALS + 1:
         raise MomentsInputError(f"at least {MIN_INTERVALS} intervals are needed along axis {axis}")
     return np.moveaxis(f, axis, 0)
@@ -120,7 +128,7 @@ def first_derivative_nodes(f, h, bc, axis=0):
 
 def principal(Mx, My, Mxy):
     """M_1 >= M_2 and alpha_1 = atan2(-2 M_xy, M_x - M_y) / 2 (review 3.4, U-1); alpha_1 = NaN where rho = 0 exactly."""
-    Mx, My, Mxy = (np.asarray(v, dtype=float) for v in (Mx, My, Mxy))
+    Mx, My, Mxy = (_real(v, name) for v, name in ((Mx, "M_x"), (My, "M_y"), (Mxy, "M_xy")))
     mean = 0.5 * (Mx + My)
     rho = np.hypot(0.5 * (Mx - My), Mxy)
     alpha = 0.5 * np.arctan2(-2.0 * Mxy, Mx - My)
@@ -186,6 +194,8 @@ def check_field(W, a, b, D, nu, bc):
         raise MomentsInputError(f"the field must be a 2-D array (n_x + 1, n_y + 1), got shape {W.shape}")
     if W.shape[0] < MIN_INTERVALS + 1 or W.shape[1] < MIN_INTERVALS + 1:
         raise MomentsInputError(f"n_x, n_y >= {MIN_INTERVALS} are required, got {W.shape[0] - 1} x {W.shape[1] - 1}")
+    if np.iscomplexobj(W):  # checked before any conversion: float() would drop the imaginary part (audit, LOW)
+        raise MomentsInputError("the field is complex-valued: real values are required (static, real-valued problem)")
     if not np.issubdtype(W.dtype, np.number) or not np.all(np.isfinite(W)):
         raise MomentsInputError("the field has non-finite values")
     edges = np.concatenate([W[0], W[-1], W[:, 0], W[:, -1]])
@@ -238,7 +248,7 @@ def surface_stresses(M: MomentsResult, t):
 def moments_from_factors(X, Y, a, b, D, nu, bc):
     """QA path PM-2 (review 2.2): moments of w = sum_i X_i Y_i^T from the factors (X: (n_x+1, N), Y: (n_y+1, N))."""
     _check_bc(bc)
-    X, Y = np.asarray(X, dtype=float), np.asarray(Y, dtype=float)
+    X, Y = _real(X, "the factor X"), _real(Y, "the factor Y")
     X = X[:, None] if X.ndim == 1 else X
     Y = Y[:, None] if Y.ndim == 1 else Y
     if X.ndim != 2 or Y.ndim != 2 or X.shape[1] != Y.shape[1]:
@@ -267,7 +277,7 @@ def centre_index(shape):
 
 def sampled_extrema(values, x, y):
     """The largest and the smallest value among the nodes, with their nodes and coordinates (first in i, j order)."""
-    values = np.asarray(values, dtype=float)
+    values = _real(values, "the values")
     finite = np.where(np.isfinite(values), values, np.nan)
     out = {}
     for name, k in (("max", int(np.nanargmax(finite))), ("min", int(np.nanargmin(finite)))):
