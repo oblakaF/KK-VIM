@@ -238,7 +238,7 @@ def identity(pkg: Package, index=None) -> str:
     inp = pkg.doc["input"]
     mat = (f"E = {pkg.value('E')!r} Pa, ν = {pkg.value('nu')!r}" if pkg.family == "R10" else
            f"σ_s = {pkg.value('sigma_s')!r} Pa, e_s = {pkg.value('e_s')!r}")
-    base = (f"{pkg.family} {pkg.boundary['label']}, N = 1; a = {pkg.value('a')!r} m, b = {pkg.value('b')!r} m, t = {pkg.t!r} m, {mat}; "
+    base = (f"{pkg.family} {pkg.boundary['label']}, VIM-1 (N = 1); a = {pkg.value('a')!r} m, b = {pkg.value('b')!r} m, t = {pkg.t!r} m, {mat}; "
             f"сетка {inp['n_x']} × {inp['n_y']}")
     if index is None:
         return base + f"; статус {pkg.doc['status']}"

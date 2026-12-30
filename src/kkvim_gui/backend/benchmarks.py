@@ -32,6 +32,8 @@ from importlib import resources
 
 import numpy as np
 
+from kkvim_gui.backend import d2_job, navier_job
+
 DATA_FILE = "benchmarks_v1.json"
 SCHEMA = "kkvim-gui-benchmarks/1"
 # SHA256 of the canonical JSON of the payload (independent of line endings of the checkout)
@@ -49,8 +51,9 @@ KIND_TITLE = {"published": "Опубликованное решение (Taylor,
               "FEM": "МКЭ, элемент Морли, сохранённое значение (другая дискретизация)", "navier": "Аналитическое решение Навье",
               "navier_live": "Навье — рассчитан для этих входных данных",
               "D2_live": "МКР — двумерный (D2), рассчитан для этих входных данных",
+              "FD_SSSS_live": "МКР — двумерный SSSS (полная дискретная задача Π_h), рассчитан для этих входных данных",
               "saved": "Сохранённые эталоны"}
-EXECUTED_KINDS = ("navier_live", "D2_live")  # rows computed for this run in a separate process (not stored data)
+EXECUTED_KINDS = ("navier_live", "D2_live", "FD_SSSS_live")  # rows computed for this run in a separate process (not stored data)
 STATE_TITLE = {
     AVAILABLE: "Сравнение с сохранёнными эталонами: знаковые разности, без порога согласия",
     UNAVAILABLE: "Эталонные данные для этого расчёта недоступны",
@@ -149,11 +152,17 @@ INPUT_KEYS = (("a", "a, m"), ("t", "h, m"), ("E", "E, Pa"), ("nu", "ν"), ("q", 
 
 
 def _input_mismatches(request, inputs, b_values):
-    """Names of the inputs that differ from the reference inputs (exact comparison of the SI values)."""
-    wrong = [f"{name} = {getattr(request, key)!r} (эталон {inputs[key]!r})" for key, name in INPUT_KEYS
-             if getattr(request, key) != inputs[key]]
+    """Names of the inputs that differ from the reference inputs (exact comparison of the SI values).
+
+    KK-VIM-GUI-USER-WORKFLOW-01, 6: the text names both sides explicitly — «этот расчёт» and «архивный эталон» — so that the inputs of
+    the stored references (a = 1 m, h = 10 mm) are never read as the inputs of the calculation; h is also given in mm."""
+    def show(key, value):
+        return f"{value!r} m ({value * 1e3:g} mm)" if key == "t" else repr(value)
+
+    wrong = [f"{name}: этот расчёт {show(key, getattr(request, key))}, архивный эталон {show(key, inputs[key])}"
+             for key, name in INPUT_KEYS if getattr(request, key) != inputs[key]]
     if request.b not in b_values:
-        wrong.append(f"b, m = {request.b!r} (эталоны: {', '.join(repr(b) for b in b_values)})")
+        wrong.append(f"b, m: этот расчёт {request.b!r}, архивные эталоны {', '.join(repr(b) for b in b_values)}")
     return wrong
 
 
@@ -201,9 +210,44 @@ def _live_notes(outcome, nav):
                "Сравнение не меняет научного статуса расчёта КК-ВИМ и не делает его принятым (ACCEPTED)."))
 
 
-def _compare_live(outcome, nav) -> Comparison:
-    """The run next to the Navier reference computed for its own inputs (``backend.navier_job`` point record)."""
+def _fd_ssss_ok(outcome, fd) -> bool:
+    """True if ``fd`` is the SSSS full-discrete record computed for exactly the inputs and grid of this run."""
+    r = outcome.request
+    return (fd is not None and fd.get("state") == "ok" and fd.get("w_centre_m") is not None and fd.get("supports") == "SSSS"
+            and all(fd["inputs"][key] == getattr(r, key) for key in ("a", "b", "t", "E", "nu", "q", "n_x", "n_y")))
+
+
+def fd_ssss_detail(fd) -> str:
+    timing = fd.get("timing", {})
+    p = fd.get("problem") or {}
+    return (f"полная дискретная задача Π_h SSSS (R4_NUMERICAL_SPEC 2.1), сетка {p.get('nx')}×{p.get('ny')}, "
+            f"{p.get('unknowns')} неизвестных; Π_h(ω_h) = {fd['energy_J']!r} J; невязка D·Δ_h²w − q относительно масштаба "
+            f"округления {fd['residual_max_rel']!r}; D эталона = {fd['D']!r} N·m; рассчитан в отдельном процессе за "
+            f"{timing.get('solve_s', float('nan')):.4f} с ({fd['method']})")
+
+
+def _fd_ssss_notes(fd, nav_beta):
+    if fd is None:
+        return ()
+    if fd.get("state") == "pending":
+        return ("МКР SSSS для этих входных данных ещё вычисляется в отдельном процессе: строка появится после его ответа.",)
+    if fd.get("state") != "ok" or fd.get("beta_a") is None:
+        return (f"МКР SSSS не получен: {fd.get('reason') or fd.get('centre_reason') or fd.get('state')}.",)
+    notes = ("МКР SSSS — точный минимум того же дискретного функционала Π_h, что решает КК-ВИМ SSSS, на той же сетке "
+             "(kkvim_reference.r4_spectral_control, отдельный процесс, без КК-ВИМ и его поля). Δβ относительно МКР SSSS — "
+             "ошибка приближения конечного N (s полушагов) на этой сетке; это не схема D2 (CCCC).",)
+    if nav_beta is not None:
+        d = fd["beta_a"] - nav_beta
+        notes += (f"Сеточная погрешность в центре: β_МКР SSSS − β_Навье = {d!r} ({d / nav_beta * 100.0!r} %) — "
+                  "разность полного дискретного решения этой сетки и континуального решения Навье.",)
+    return notes
+
+
+def _compare_live(outcome, nav, fd=None) -> Comparison:
+    """The run next to the Navier reference computed for its own inputs (``backend.navier_job`` point record) and, if
+    chosen, the SSSS full-discrete solution of the same grid (``backend.d2_job`` record of ``kkvim_ssss_fd_worker``)."""
     r, supports = outcome.request, outcome.request.supports
+    nav, fd = navier_job.checked(nav, r), d2_job.checked(fd, r)
     state = nav.get("state")
     if state == "pending":
         return Comparison(PENDING, "Эталон Навье для этих входных данных ещё вычисляется в отдельном процессе.", supports,
@@ -225,8 +269,15 @@ def _compare_live(outcome, nav) -> Comparison:
               f"({nav['method']})")
     ref = Reference("navier_live", KIND_TITLE["navier_live"], nav["w_coef"], nav["w_m"], detail)
     row = Row(ref, beta, beta - ref.beta, (beta - ref.beta) / ref.beta * 100.0, w_c - ref.w_centre_m)
-    return Comparison(AVAILABLE, "", supports, centre, w_c, beta, w_bar, outcome.D, (row,), (), _live_notes(outcome, nav),
-                      navier=nav)
+    rows, missing = (row,), ()
+    if _fd_ssss_ok(outcome, fd):
+        fd_ref = Reference("FD_SSSS_live", KIND_TITLE["FD_SSSS_live"], fd["beta_a"], fd["w_centre_m"], fd_ssss_detail(fd))
+        rows = (Row(fd_ref, beta, beta - fd_ref.beta, (beta - fd_ref.beta) / fd_ref.beta * 100.0, w_c - fd_ref.w_centre_m), row)
+    elif fd is not None and fd.get("state") not in ("ok", "pending"):
+        missing = (("FD_SSSS_live", fd.get("reason") or fd.get("state")),)
+    return Comparison(AVAILABLE, "", supports, centre, w_c, beta, w_bar, outcome.D, rows, missing,
+                      _fd_ssss_notes(fd, nav["w_coef"]) + _live_notes(outcome, nav), navier=nav,
+                      d2=fd if fd is not None else None)
 
 
 def _d2_row(outcome, d2, beta, w_c) -> Row:
@@ -286,13 +337,15 @@ def compare(outcome, text: str | None = None, navier: dict | None = None, d2: di
     if outcome.diagnostic_only or outcome.is_error or not outcome.requested_completed:
         return Comparison(DIAGNOSTIC, f"Расчёт не завершён так, как запрошено ({outcome.status}): поле — диагностическое, "
                                       "с эталонами не сравнивается.", supports)
-    if supports == "SSSS" and navier is not None:
-        return _compare_live(outcome, navier)
-    if supports != "CCCC":
-        d2 = None  # D2 is the clamped-plate scheme: never a reference of another supports
     r = outcome.request
-    d2_ok = d2 is not None and d2.get("state") == "ok" and d2.get("w_centre_m") is not None and all(
-        d2["inputs"][key] == getattr(r, key) for key in ("a", "b", "t", "E", "nu", "q", "n_x", "n_y"))
+    # External audit HIGH-02: a live reference of another supports, scheme, input or grid is replaced by a record without
+    # values that states why (d2_job.checked, navier_job.checked) before any number is formed.
+    navier, d2 = navier_job.checked(navier, r), d2_job.checked(d2, r)
+    if supports == "SSSS" and navier is not None:
+        return _compare_live(outcome, navier, d2)
+    if supports != "CCCC" and (d2 is None or d2.get("state") != d2_job.INCOMPATIBLE):
+        d2 = None  # D2 is the clamped-plate scheme: never a reference of another supports
+    d2_ok = d2 is not None and d2.get("state") == "ok" and d2.get("w_centre_m") is not None
     d2_missing = _d2_missing(d2)
     try:
         data = load(text)
@@ -386,7 +439,7 @@ def state_title(c: Comparison) -> str:
     if c.executed:
         if c.saved:
             return MIXED_TITLE
-        return LIVE_TITLE if c.navier is not None and c.rows[0].reference.kind == "navier_live" else D2_LIVE_TITLE
+        return LIVE_TITLE if c.navier is not None and c.rows[-1].reference.kind == "navier_live" else D2_LIVE_TITLE
     return STATE_TITLE[c.state]
 
 
@@ -395,7 +448,7 @@ def row_source(c: Comparison, row: Row) -> str:
     kind = row.reference.kind
     if kind == "navier_live":
         return f"рассчитан для этого расчёта в отдельном процессе: {c.navier['method']}; {c.navier['source']}"
-    if kind == "D2_live":
+    if kind in ("D2_live", "FD_SSSS_live"):
         return f"рассчитан для этого расчёта в отдельном процессе: {c.d2['method']}; {c.d2['source']}"
     return dataset_text()
 
@@ -405,7 +458,7 @@ def source_text(c: Comparison) -> str:
     if not c.executed:
         return dataset_text()
     texts = []
-    for kind, record in (("navier_live", c.navier), ("D2_live", c.d2)):
+    for kind, record in (("navier_live", c.navier), ("D2_live", c.d2), ("FD_SSSS_live", c.d2)):
         if any(r.reference.kind == kind for r in c.rows):
             texts.append(f"{KIND_TITLE[kind]}: рассчитан для этого расчёта в отдельном процессе: {record['method']}; "
                          f"{record['source']}")

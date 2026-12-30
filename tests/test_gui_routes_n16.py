@@ -76,7 +76,9 @@ def test_every_supports_and_n_has_exactly_its_route():
     assert [route_of("CCCC", N) for N in range(1, 7)] == [ROUTE_CCCC_N1, ROUTE_CCCC_N23, ROUTE_CCCC_N23, ROUTE_CCCC_N46,
                                                           ROUTE_CCCC_N46, ROUTE_CCCC_N46]
     assert route_of("SSSS", 7) is None and route_of("SCSC", 1) is None
-    assert CCCC_HALF_STEPS == {ROUTE_CCCC_N1: tuple(range(1, 9)), ROUTE_CCCC_N23: (1, 2), ROUTE_CCCC_N46: (1, 2)}
+    # D-075.5 (connected to the GUI by D-077): K = 1...32 for N = 2-6; s >= 3 only through the solver's certificate of the run
+    assert CCCC_HALF_STEPS == {ROUTE_CCCC_N1: tuple(range(1, 9)), ROUTE_CCCC_N23: tuple(range(1, 33)),
+                               ROUTE_CCCC_N46: tuple(range(1, 33))}
     assert kkvim_adapter.ROUTES[ROUTE_CCCC_N46]["decisions"] == ("D-067", "D-068")
 
 
@@ -85,8 +87,10 @@ def test_every_supports_and_n_has_exactly_its_route():
     ("SSSS N = 5 outside the studied grids", req("SSSS", 5, n_x=41, n_y=41, half_steps=4, ssss_research=True),
      "NOT_EXECUTED_OUTSIDE_DOMAIN"),
     ("SSSS N = 6 beyond s = 40", req("SSSS", 6, n_x=40, n_y=40, half_steps=41, ssss_research=True), "NOT_EXECUTED_OUTSIDE_DOMAIN"),
-    ("CCCC N = 2, s = 3", req("CCCC", 2, n_x=16, n_y=16, half_steps=3), "s ≥ 3"),
-    ("CCCC N = 5, s = 3", req("CCCC", 5, n_x=16, n_y=16, half_steps=3), "s ≥ 3"),
+    ("CCCC N = 2, s = 33", req("CCCC", 2, n_x=16, n_y=16, half_steps=33), "D-075.5"),
+    ("CCCC N = 5, s = 33", req("CCCC", 5, n_x=16, n_y=16, half_steps=33), "D-075.5"),
+    ("CCCC N = 3, s = 3, P = 0", req("CCCC", 3, n_x=16, n_y=16, half_steps=3, cert_bits=0), "P должно быть"),
+    ("CCCC N = 6, s = 4, no time", req("CCCC", 6, n_x=16, n_y=16, half_steps=4, cert_time_limit_s=0.0), "предел времени"),
     ("CCCC N = 1, s = 9", req("CCCC", 1, n_x=16, n_y=16, half_steps=9), "1…8"),
     ("CCCC N = 4, grid below 2N + 1", req("CCCC", 4, n_x=8, n_y=16, half_steps=1), "NOT_EXECUTED_OUTSIDE_DOMAIN"),
     ("CCCC N = 1, b/a = 6", req("CCCC", 1, b=6.0, n_x=16, n_y=16, half_steps=1), "ERROR_INPUT"),
@@ -310,7 +314,9 @@ def test_the_form_never_starts_a_research_continuation_implicitly():
     state = state.with_choice(cccc_half_steps=2)
     assert state.with_choice(N=4).cccc_half_steps == 1 and state.with_choice(supports="SSSS").cccc_half_steps == 1
     with pytest.raises(ValueError):
-        state.with_choice(cccc_half_steps=3)
+        state.with_choice(cccc_half_steps=33)  # K <= 32 (D-075.5)
+    certified = state.with_choice(cccc_half_steps=3)  # chosen explicitly; reset with N and the supports like s = 2
+    assert certified.certified and to_request(certified).certified and certified.with_choice(N=4).cccc_half_steps == 1
     ssss = SetupState().with_choice(N=5)
     assert "research" in validate(ssss) and not ssss.ssss_research
     chosen = ssss.with_choice(ssss_research=True)

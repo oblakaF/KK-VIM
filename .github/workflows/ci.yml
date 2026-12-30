@@ -1,21 +1,31 @@
-# KK-VIM continuous integration (D-028).
+# KK-VIM continuous integration (D-028): the full core gate of a pull request.
 #
-# Infrastructure checks only: no solver exists yet (docs/STATUS.md), so there are
-# no long numerical tests. Supported Python versions: 3.13 (main) and 3.14.
+# Supported Python versions: 3.13 (main) and 3.14, on Windows and Ubuntu.
+# Events (KK-VIM-CI-DEDUP-OPTIMIZATION-01): the full suites run once per PR revision, on pull_request (and on manual
+# workflow_dispatch). An ordinary push runs only the quick checks (quick.yml), so a PR revision is no longer tested twice.
+# Suites: this workflow runs the core suite of scripts/ci/ci_test_suites.py (every test except those that need the gui extra,
+# which the GUI CI owns, gui.yml); tests/test_package_independence.py is part of it, so it is no longer run a second time.
 
 name: CI
 
 on:
-  push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer revision of the same PR (or branch, for a manual run) cancels the superseded run; push runs are in quick.yml
+# and never share this group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pytest:
     name: Pytest (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +34,7 @@ jobs:
     env:
       UV_PYTHON: ${{ matrix.python }}
       UV_PYTHON_DOWNLOADS: never
+      PYTHONIOENCODING: utf-8
     steps:
       # Full history: the historical tests (fixed commits, blobs of earlier tool versions)
       # must run, not be skipped as in a shallow checkout.
@@ -48,46 +59,32 @@ jobs:
       - name: Show environment
         run: uv run --no-sync python -c "import sys, numpy, scipy, pytest; print(sys.version); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pytest', pytest.__version__)"
 
-      # Runs without PYTHONPATH: kkvim must be importable as an installed package.
-      - name: Run tests
-        run: uv run --no-sync python -m pytest -v
+      # Runs without the package on PYTHONPATH: kkvim must be importable as an installed package (PYTHONPATH holds only the
+      # CI plugin in scripts/ci/). Includes tests/test_package_independence.py (kkvim <-> kkvim_reference, D-028).
+      - name: Run tests (core suite)
+        shell: bash
+        env:
+          PYTHONPATH: scripts/ci
+        run: uv run --no-sync python -m pytest -v -rs -p ci_test_suites --kkvim-suite=core --junitxml=core-junit.xml
 
-      - name: Check package independence (kkvim <-> kkvim_reference)
-        run: uv run --no-sync python -m pytest -v -rs tests/test_package_independence.py
+      - name: Skip reasons (fails on a test that needs the gui extra)
+        if: always()
+        run: uv run --no-sync python scripts/ci/skip_report.py --title "Core tests" core-junit.xml
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-junit-${{ matrix.os }}-${{ matrix.python }}
+          path: core-junit.xml
 
   repo-guard:
     name: Pre-commit hook self-test
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
+      # The rejection cases (publications, archives, scratch/) and the acceptance control case are checked by the script.
       - name: Run hook self-test
-        shell: bash
-        run: |
-          set -o pipefail
-          sh .githooks/test-pre-commit.sh | tee hook-test.log
-
-      # Guards against a self-test that passes vacuously: it must still exercise
-      # rejection of publications, archives and scratch/ files, plus the
-      # control cases that an ordinary file is accepted.
-      - name: Check self-test coverage
-        shell: bash
-        run: |
-          set -e
-          for desc in \
-            "force-added PDF in references/" \
-            "PDF content under a .txt name" \
-            "DjVu file" \
-            "DOC file" \
-            "DOCX file" \
-            "ZIP archive" \
-            "7z archive" \
-            "file in scratch/" \
-            "file in nested scratch/"
-          do
-            grep -qxF "PASS  reject  $desc" hook-test.log \
-              || { echo "missing rejection case: $desc"; exit 1; }
-          done
-          grep -qxF "PASS  accept  plain Markdown document" hook-test.log \
-            || { echo "missing acceptance control case"; exit 1; }
-          grep -qxF "pre-commit self-test: ALL PASSED" hook-test.log
+        run: sh scripts/ci/hook_selftest.sh

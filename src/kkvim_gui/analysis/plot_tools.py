@@ -1065,6 +1065,19 @@ def default_style(index, dash="solid", marker="o", reference=False):
     return pub.CurveStyle(pub.OKABE_ITO[index % len(pub.OKABE_ITO)], 1.0, dash, marker)
 
 
+def relabel_legend(plot, labels):
+    """The legend on the screen in the figure language (GUI-D03): ``labels`` maps a plot item to its short legend text (the
+    ``legend(lang)`` of its Curve, the same text as in the publication figure). The curve name used by the menus, the stored
+    values and CSV is not changed."""
+    legend = plot.getPlotItem().legend if hasattr(plot, "getPlotItem") else getattr(plot, "legend", None)
+    if legend is None:
+        return
+    for sample, text_item in legend.items:
+        text = labels.get(sample.item)
+        if text is not None and text_item.text != text:
+            text_item.setText(text)
+
+
 def check_box_sync(boxes):
     """A slot keeping figure switches (QCheckBox per key) in step with the chart tools (signals blocked)."""
     def sync(key, on):

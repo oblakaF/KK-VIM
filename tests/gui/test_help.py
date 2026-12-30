@@ -82,7 +82,7 @@ def test_tooltip_appears_after_delay_next_to_the_field(qtbot, gui):
     (lambda v: v.h, "param.geometry.h"),
     (lambda v: v.E, "param.material.E"),
     (lambda v: v.nu, "param.material.nu"),
-    (lambda v: v.theory, "param.theory"),
+    (lambda v: v.model_combo, "param.theory"),  # the model choice (KK-VIM-GUI-USER-WORKFLOW-01)
 ])
 def test_tooltips_for_geometry_material_and_theory(qtbot, gui, getter, topic):
     gui.main_window.set_state("setup")

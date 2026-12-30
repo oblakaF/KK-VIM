@@ -115,9 +115,16 @@ class ComparisonTab(QWidget):
             ce = c.centre
             if c.navier is not None and c.live:
                 nav = c.navier
+                nav_row = next(x for x in c.rows if x.reference.kind == "navier_live")
                 rows += [("Эталон Навье — w в центре", f"{full(nav['w_m'])} m (M = {nav['M']}, отдельный процесс)"),
-                         ("Разность Δw = w_КК-ВИМ − w_Навье", f"{full(c.rows[0].delta_w_m)} m"),
-                         ("Относительная разность Δβ / β_Навье", f"{full(c.rows[0].rel_pct)} %")]
+                         ("Разность Δw = w_КК-ВИМ − w_Навье", f"{full(nav_row.delta_w_m)} m"),
+                         ("Относительная разность Δβ / β_Навье", f"{full(nav_row.rel_pct)} %")]
+            fd_row = next((x for x in c.rows if x.reference.kind == "FD_SSSS_live"), None)
+            if fd_row is not None:
+                rows += [("МКР SSSS (полная дискретная задача Π_h) — w в центре",
+                          f"{full(c.d2['w_centre_m'])} m (рассчитан в отдельном процессе)"),
+                         ("Разность Δw = w_КК-ВИМ − w_МКР SSSS (ошибка конечного N)", f"{full(fd_row.delta_w_m)} m"),
+                         ("Относительная разность Δβ / β_МКР SSSS", f"{full(fd_row.rel_pct)} %")]
             d2_row = next((x for x in c.rows if x.reference.kind == "D2_live"), None)
             if d2_row is not None:
                 rows += [("МКР D2 — w в центре", f"{full(c.d2['w_centre_m'])} m (рассчитан в отдельном процессе)"),

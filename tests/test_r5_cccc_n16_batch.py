@@ -99,5 +99,19 @@ def test_a_batch_row_is_the_same_as_a_direct_run_of_the_command(batch_run, tmp_p
     direct = tmp_path / "direct"
     argv = batch.command_of(3, PLATE, direct)
     subprocess.run([sys.executable, "-m", "kkvim", *argv], cwd=ROOT, capture_output=True, check=False)
-    for name in ("history.csv", "factors.csv", "field_diagnostic.csv"):
+    for name in ("factors.csv", "field_diagnostic.csv"):
         assert (direct / name).read_bytes() == (out / "N3" / name).read_bytes(), name
+    # history.csv: every value equal except the measured wall-clock times (seconds_binary64, cert_seconds; D-075), which
+    # two runs of the same command never repeat
+    assert without_wall_clock(direct / "history.csv") == without_wall_clock(out / "N3" / "history.csv")
+
+
+WALL_CLOCK = ("seconds_binary64", "cert_seconds")  # measured times of a run (cli_cccc_n23.HISTORY_COLUMNS), not results
+
+
+def without_wall_clock(path):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    comments = [line for line in lines if line.startswith("#")]
+    rows = list(csv.DictReader([line for line in lines if not line.startswith("#")]))
+    assert rows and "seconds_binary64" in rows[0]
+    return comments, [{k: v for k, v in row.items() if k not in WALL_CLOCK} for row in rows]

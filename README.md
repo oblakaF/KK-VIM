@@ -236,9 +236,17 @@ uv sync --locked
 uv run pytest
 ```
 
-CI (`.github/workflows/ci.yml`) на push и pull request: Ubuntu и Windows × Python 3.13 и 3.14 —
-проверка актуальности `uv.lock`, установка пакета и зависимостей из lock-файла, pytest;
-отдельно — самотест pre-commit hook.
+CI. Полная проверка выполняется один раз на ревизию pull request (и по ручному запуску), Ubuntu и Windows ×
+Python 3.13 и 3.14:
+
+- `.github/workflows/ci.yml` — проверка актуальности `uv.lock`, установка из lock-файла, pytest основного набора
+  (все тесты, которым не нужен extra `gui`, включая Qt-free тесты бэкенда GUI); самотест pre-commit hook;
+- `.github/workflows/gui.yml` — тесты, которым нужен extra `gui` (окна Qt, МКЭ), по одному процессу pytest на модуль
+  в двух шардах, и перенос сохранённых результатов Windows ↔ Linux.
+
+Каждый тест принадлежит ровно одному набору (`scripts/ci/ci_test_suites.py`). Обычный push запускает только быстрые
+проверки (`.github/workflows/quick.yml`): `uv lock --check`, `git diff --check`, самотест hook, короткий smoke-набор
+и изменённые модули тестов.
 
 ## Научная библиотека
 

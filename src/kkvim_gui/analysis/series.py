@@ -9,7 +9,7 @@ with the state and reason of their D2. q is shown in kPa and w in mm (SI multipl
 file keeps Pa and m at full precision. The graph is an interactive pyqtgraph X–Y plot (pan, zoom, reset); its texts
 follow the figure language (GUI-D03).
 
-VIM-1, VIM-2, VIM-3 (GUI-VIM-CYCLES-123-01) are three more curves: at every q the centre deflection after the completed
+Цикл 1, Цикл 2, Цикл 3 (GUI-VIM-CYCLES-123-01) are three more curves: at every q the centre deflection after the completed
 full cycles k = 1, 2, 3 of that point's own run, read from its stored half-step history (``backend.vim_cycles``); a point
 whose run did not complete s = 2k, or did not end as requested, has no point on that curve (reason in the table). Every
 curve can be shown or hidden.
@@ -244,7 +244,7 @@ class SeriesFigure(QFrame):
             return [(p.q, get(p), p.run_id) for p in self.source_records(key)]
 
         def cycle_legend(k):
-            return lambda lang: fig_text(lang, "legend.series.cycle", label=vim_cycles.label(k), k=k, s=2 * k)
+            return lambda lang: fig_text(lang, "legend.series.cycle", label=vim_cycles.label(k, lang), k=k, s=2 * k)
 
         curves = []
         for key in CURVE_KEYS:
@@ -431,7 +431,7 @@ class SeriesFigure(QFrame):
         """The visible curves drawn within ``radius`` logical px of the scene point, in the fixed order of CURVE_KEYS.
 
         The distance is measured to the drawn polyline (the segments between neighbouring points, or the point alone);
-        a hidden curve or a curve without points is never under the pointer. Coinciding curves (VIM-k and the final
+        a hidden curve or a curve without points is never under the pointer. Coinciding curves (Цикл k and the final
         KK-VIM field of a run converged at s = 2k) are all offered, always in the same order.
         """
         view_box = self.plot.getViewBox()
@@ -486,7 +486,7 @@ class SeriesFigure(QFrame):
         return self.d2_curve() if key == "d2" else self.cycle_curve(key)
 
     def cycle_curve(self, k):
-        """(xs, ys) in kPa and mm of VIM-k: the points whose own run completed the cycle k (centre only)."""
+        """(xs, ys) in kPa and mm of Цикл k: the points whose own run completed the cycle k (centre only)."""
         pts = self.records(k)
         return [p.q * KPA for p in pts], [p.cycle(k).w_m * MM for p in pts]
 
@@ -524,7 +524,7 @@ class SeriesFigure(QFrame):
             item.setData(cx, cy, data=self.records(k) if cx else [])
             item.setVisible(bool(cx))
             if cx:
-                self.legend.addItem(item, fig_text(lang, "legend.series.cycle", label=vim_cycles.label(k), k=k, s=2 * k))
+                self.legend.addItem(item, fig_text(lang, "legend.series.cycle", label=vim_cycles.label(k, lang), k=k, s=2 * k))
         self.navier.setData(nx, ny, data=self.records("navier") if nx else [])
         self.navier.setVisible(bool(nx))
         if nx:
@@ -724,7 +724,7 @@ class SeriesTab(QWidget):
         bar_lay.addWidget(top)
         bar_lay.addWidget(curves)
         cycles = data.cycles_supported
-        headers = HEADERS + (D2_HEADERS if data.d2 else ()) + ((*CYCLE_HEADERS, "VIM-1–3: примечание") if cycles else ())
+        headers = HEADERS + (D2_HEADERS if data.d2 else ()) + ((*CYCLE_HEADERS, "Циклы 1–3: примечание") if cycles else ())
         self.model = RowsModel(headers, len(data.points), lambda i: _row(data.points[i], data.d2, cycles), digits=10)
         table = Card(f"Расчёты серии: {len(data.points)} значений q, на графике — {len(data.included)}",
                      right=label(f"{data.supports} · N = {data.N} · сетка {data.grid[0]} × {data.grid[1]}", "tag"))
@@ -761,9 +761,9 @@ class SeriesTab(QWidget):
                          + ". Разность КК-ВИМ − D2 — не ошибка модели пластины. Время — одно исполнение каждого метода, "
                          "наблюдение, а не сравнение алгоритмов.")
         if data.cycles_supported:
-            notes.append(f"{vim_cycles.OWNER_NOTE}. При каждом q значения VIM-k — из истории полушагов расчёта этой точки "
+            notes.append(f"{vim_cycles.OWNER_NOTE}. При каждом q значения Цикл k — из истории полушагов расчёта этой точки "
                          "(s = 2k), не итоговое поле и не пересчёт по нагрузке; если расчёт точки не дошёл до s = 2k, точки "
-                         "на кривой VIM-k нет (причина в последнем столбце).")
+                         "на кривой Цикл k нет (причина в последнем столбце).")
         for n in notes:
             table.body.addWidget(label(n, "secondary", wrap=True))
         self.figure.setMinimumHeight(300)

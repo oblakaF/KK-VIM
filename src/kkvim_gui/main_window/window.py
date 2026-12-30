@@ -26,6 +26,7 @@ last saved or opened) are marked «●» in the header; before they are discarde
 сохранять» or «Отмена». ``confirm_close`` (set by ``app.main``) asks the same when the window is closed.
 """
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import Signal
@@ -40,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kkvim_gui import placeholders, program_version
+from kkvim_gui import build_info, build_text, placeholders, program_version
 from kkvim_gui.backend import export
 from kkvim_gui.backend.kkvim_adapter import AdapterInputError, check_request
 from kkvim_gui.backend.process import SolverProcess
@@ -85,6 +86,7 @@ class MainWindow(QMainWindow):
     shearRequested = Signal()  # R8/R9 (D-072): the separate window of the plate theories
     nonlinearRequested = Signal()  # R11 (D-071): the separate nonlinear window
     vkRequested = Signal(str)  # R10 / R12 (D-073, D-074): the separate large-deflection windows ("R10" | "R12")
+    femRequested = Signal()  # the independent FEM window (GUI-VIM-N16-COMPARISON-01)
     settingsRequested = Signal()
     helpRequested = Signal()
 
@@ -107,6 +109,7 @@ class MainWindow(QMainWindow):
         self.project_path = None
         self.project_created = None
         self.saved_state = self.setup_model.state
+        self.saved_panel = ("kirchhoff", None)  # (model, typed panel input) as last saved or opened (_panel_snapshot)
         self.confirm_close = False  # app.main: ask before closing with unsaved changes (not in tests and smoke runs)
         self.last_dir = None
 
@@ -139,10 +142,17 @@ class MainWindow(QMainWindow):
         self.start_view.shearRequested.connect(self.shearRequested)
         self.start_view.nonlinearRequested.connect(self.nonlinearRequested)
         self.start_view.vkRequested.connect(self.vkRequested)
+        self.start_view.femRequested.connect(self.femRequested)
         self.setup_view.runRequested.connect(self._start_run)
+        self.setup_view.femWindowRequested.connect(self.femRequested)
+        # the panels of the other models (R8/R9, R11, R10, R12) are made by the application (``GuiApplication.model_panel``);
+        # without it (tests of the main window alone) the setup states that the panel is available in the application
+        self.panel_factory = None
+        self.setup_view.panel_provider = lambda key: self.panel_factory(key) if self.panel_factory is not None else None
         self.setup_view.saveRequested.connect(self.save_project)
         self.setup_view.saveAsRequested.connect(self.save_project_as)
         self.setup_model.changed.connect(self._show_project)
+        self.setup_view.panelEdited.connect(self._show_project)
         self.run_view.stopRequested.connect(self._confirm_stop)
         self.run_view.analysisRequested.connect(self._open_analysis)
         self.run_view.exportRequested.connect(self._choose_export_folder)
@@ -167,7 +177,12 @@ class MainWindow(QMainWindow):
             for i, key in enumerate(STATES, start=1):
                 QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda k=key: self.set_state(k))
         backend = "демонстрационные данные (TEST DATA)" if demo else "решатель KK-VIM"
-        bar.addPermanentWidget(label(f"{backend} · версия {program_version()}"))
+        version_label = label(f"{backend} · версия {program_version()} · {build_text()}")
+        info = build_info()
+        if info is not None:  # the full identification of the installed build (build_gui.ps1 stamp)
+            keys = ("git_commit", "git_branch", "git_dirty", "built", "fingerprint", "source", "python")
+            version_label.setToolTip(chr(10).join(f"{k}: {info.get(k)}" for k in keys))
+        bar.addPermanentWidget(version_label)
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self._new_shortcut)
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_project)
@@ -217,8 +232,16 @@ class MainWindow(QMainWindow):
 
     @property
     def modified(self):
-        """True if the setup differs from the one last saved or opened (or, for a new one, from the initial form)."""
-        return self.setup_model.state != self.saved_state
+        """True if the setup — including the typed input of the chosen model's embedded panel — differs from the one last saved
+        or opened (or, for a new one, from the initial form)."""
+        return self.setup_model.state != self.saved_state or self._panel_snapshot() != self.saved_panel
+
+    def _panel_snapshot(self):
+        """(model, typed input of its embedded panel as in its widgets); the input is None for Kirchhoff–Love."""
+        from kkvim_gui.main_window.setup_view import panel_entries
+
+        model = self.setup_model.state.model
+        return model, (None if model == "kirchhoff" else panel_entries(self.setup_view.current_panel()))
 
     def _show_project(self):
         """Project name and «●» (unsaved changes) in the header and the window title; on the start page only if a
@@ -277,10 +300,21 @@ class MainWindow(QMainWindow):
         return answer == "discard"
 
     def _replace_setup(self, state, path, created):
-        """Show another setup; the runs and their snapshots are not touched and nothing is computed."""
+        """Show another setup; the runs and their snapshots are not touched and nothing is computed. The embedded model panels
+        start from their defaults, then the saved input of the project's model is applied (an input absent from the file keeps
+        the default, never a value of the previous project)."""
+        self.setup_view.reset_panels()
         self.setup_model.load(state)
+        if state.model != "kirchhoff" and state.model_inputs:  # the typed input of the model's own panel, as saved
+            panel = self.setup_view.current_panel()
+            if hasattr(panel, "set_inputs"):
+                values = json.loads(state.model_inputs)
+                panel.set_inputs(values)
+                if hasattr(panel, "theory"):  # R8/R9: the theory is the chosen model, never the one stored in the panel input
+                    panel.theory.setCurrentIndex(panel.theory.findData(state.model))
         self.project_path, self.project_created = path, created
         self.saved_state = self.setup_model.state
+        self.saved_panel = self._panel_snapshot()  # the restored input is the saved one: not a change
         self.setup_view.reset_checks()
         self.set_state("setup")
 
@@ -288,6 +322,7 @@ class MainWindow(QMainWindow):
         """«Новый расчёт»: the initial form of the program, after the unsaved changes are saved or discarded."""
         fresh = SetupState()
         if self.project_path is None and self.setup_model.state == fresh:
+            self.setup_view.reset_panels()  # the panels of models not chosen in this form: their defaults too (M-1)
             self.set_state("setup")  # nothing to replace: the initial form is shown
             return True
         if self.runs.active is not None:
@@ -347,7 +382,25 @@ class MainWindow(QMainWindow):
         self.last_dir = str(path.parent)
         return self._write_project(path, self.project_created if path == self.project_path else None)
 
+    def _panel_inputs(self):
+        """The typed input of the chosen model's panel as canonical JSON text ("" for Kirchhoff–Love); ValueError if invalid."""
+        panel = self.setup_view.current_panel()
+        if panel is None or not hasattr(panel, "inputs"):
+            return ""
+        values = panel.inputs()
+        if hasattr(panel, "theory"):
+            values = {**values, "theory": panel.theory.currentData()}
+        return project_file.model_inputs_text(values)
+
     def _write_project(self, path, created):
+        try:
+            inputs = self._panel_inputs()
+        except (ValueError, project_file.ProjectError) as exc:
+            self.show_project_error("Проект не сохранён", f"{path}\n\nПараметры модели содержат ошибку: {exc}\n\nПрежний файл проекта "
+                                    "не изменён.")
+            return False
+        if inputs != self.setup_model.state.model_inputs:
+            self.setup_model.set_choice(model_inputs=inputs)
         state = self.setup_model.state
         try:
             project = project_file.write(path, state, created=created)
@@ -357,6 +410,7 @@ class MainWindow(QMainWindow):
             return False
         self.project_path, self.project_created = path, project.created
         self.saved_state = state
+        self.saved_panel = self._panel_snapshot()
         self._show_project()
         self.status_label.setText(f"●  Проект сохранён: {path.name} (параметры расчёта, без результатов)")
         return True
@@ -377,6 +431,13 @@ class MainWindow(QMainWindow):
         if self.runs.active is not None:
             return None
         snapshot = self.setup_model.state
+        if snapshot.cmp_fem and not snapshot.compare and not (self.demo or self.preview):
+            from kkvim_gui.model import approximations as ap
+
+            # the live FEM for one load or a series: the same calculation as a comparison of the chosen VIM-N with FEM
+            return self._start_comparison(ap.as_comparison(snapshot))
+        if snapshot.compare:
+            return self._start_comparison(snapshot)
         if snapshot.series:
             return self._start_series(snapshot)
         if self.demo:
@@ -417,6 +478,27 @@ class MainWindow(QMainWindow):
             series = self.runs.start_series(snapshot, requests)
         except AdapterInputError as exc:
             self.setup_view.show_solver_problems([str(exc)])
+            return None
+        self.run_snapshot = snapshot
+        self.set_state("running")
+        return series
+
+    def _start_comparison(self, snapshot):
+        """A comparison of approximations VIM-N (GUI-VIM-N16-COMPARISON-01): one ordinary run per (load, N), each with its
+        actual N through its own route; every request is checked by kkvim first, a rejected one refuses the comparison."""
+        from kkvim_gui.model import approximations as ap
+
+        if self.demo or self.preview:
+            self.setup_view.show_solver_problems(["Сравнение приближений выполняется только решателем KK-VIM в полной версии."])
+            return None
+        items = ap.comparison_requests(snapshot)
+        if not items:
+            self.setup_view.show_solver_problems(["Форма содержит ошибки: сравнение не запущено."])
+            return None
+        try:
+            series = self.runs.start_comparison(snapshot, items)
+        except AdapterInputError as exc:
+            self.setup_view.show_solver_problems([p.strip() for p in str(exc).split("; ")])
             return None
         self.run_snapshot = snapshot
         self.set_state("running")
@@ -480,6 +562,9 @@ class MainWindow(QMainWindow):
         if self.confirm_close and not self.confirm_discard():
             event.ignore()
             return
+        for panel in self.setup_view.panels.values():  # a calculation of an embedded model panel is terminated with the window
+            if getattr(panel, "job", None) is not None and hasattr(panel, "cancel"):
+                panel.cancel()
         self.runs.shutdown()
         super().closeEvent(event)
 
@@ -498,6 +583,14 @@ class MainWindow(QMainWindow):
 
     def _confirm_stop(self, run_id):
         run = self.runs.get(run_id)
+        series = None if run is None or run.series_id is None else self.runs.get_series(run.series_id)
+        if run is not None and not run.active and series is not None and series.active and series.stage == "fem":
+            answer = QMessageBox.question(self, "Остановить МКЭ", "Остановить независимый МКЭ сравнения? Результаты КК-ВИМ "
+                                          "сохраняются; значения МКЭ для оставшихся нагрузок не будут получены.",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes:
+                self.runs.stop_series(series.series_id)
+            return
         d2_running = run is not None and getattr(run, "_d2_job", None) is not None
         answer = QMessageBox.question(
             self,

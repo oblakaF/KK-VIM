@@ -1,12 +1,17 @@
-"""VIM-1, VIM-2, VIM-3: completed full cycles of ONE KK-VIM computation (GUI-VIM-CYCLES-123-01). Qt-free.
+"""Cycle 1, Cycle 2, Cycle 3 («Цикл 1–3»): completed full cycles of ONE KK-VIM computation (GUI-VIM-CYCLES-123-01). Qt-free.
 
-The labels are display labels requested by the project owner (2026-11-16) for the states after the completed full cycles
-k = 1, 2, 3 of a single run (D-030; MATH_SPEC 0.3, 4.1, 4.5):
+The labels are display labels for the states after the completed full cycles k = 1, 2, 3 of a single run (D-030;
+MATH_SPEC 0.3, 4.1, 4.5):
 
-- VIM-1 = k = 1, s = 2 (after Y¹ and X²); VIM-2 = k = 2, s = 4 (after Y³, X⁴); VIM-3 = k = 3, s = 6 (after Y⁵, X⁶).
+- Cycle 1 = k = 1, s = 2 (after Y¹ and X²); Cycle 2 = k = 2, s = 4 (after Y³, X⁴); Cycle 3 = k = 3, s = 6 (after Y⁵, X⁶).
+
+Until 2026-12-02 the GUI labelled them "VIM-1, VIM-2, VIM-3" (owner's request of 2026-11-16). The owner's decision of
+2026-12-02 (GUI-VIM-N16-COMPARISON-01; P81, p. 366, (2), p. 367, Definitions 1, 2; SOURCE_MAP 4-5, 12.2; MATH_SPEC 0.3, 3;
+D-003, D-030) reserves VIM-N for the approximation with N separated terms; the cycles are now «Цикл k» / "Cycle k". The
+stored keys 1, 2, 3 (display choice, CSV column k) keep their meaning: cycles, never approximation ranks.
 
 They are neither separate methods nor N = 1, 2, 3 (N is the number of separated terms, D-003), and they are not author
-nomenclature. The initial state s = 1 (k = 0, Y¹ only) is a partial cycle and is never labelled VIM-1.
+nomenclature. The initial state s = 1 (k = 0, Y¹ only) is a partial cycle and is never labelled Cycle 1.
 
 Values are read from the history the solver already returned (``RunOutcome.history``); nothing is computed again, scaled
 from another load or taken from the final field:
@@ -15,6 +20,9 @@ from another load or taken from the final field:
   MATH_SPEC 2.5) and w_c = w̄ · q · a⁴ / D;
 - CCCC (research routes): ``alpha_centre`` of the row s = 2k (w D / (q min(a, b)⁴) at the centre node, computed by the
   solver) and w_c = α · q · min(a, b)⁴ / D;
+- SSSS, N = 2–3 (R4) and N = 4–6 (research): ``w_bar_centre`` of the row s = 2k (KK-VIM-GUI-USER-WORKFLOW-01: the solver's value at
+  the centre node of the field it formed at that half-step, ``kkvim.coupled_run.StepLog.w_centre``, as w̄ = w D / (q a⁴)) and
+  w_c = w̄ · q · a⁴ / D; a run made before this telemetry has no such value: the cycle is stated unavailable, never substituted;
 - other routes record no centre value per half-step: the cycles are unavailable (stated, never substituted).
 
 A value exists only if the solver completed the half-step s = 2k and recorded a centre value (the centre (a/2, b/2) is a
@@ -26,28 +34,30 @@ a later cycle is not claimed to be more accurate than an earlier one.
 
 from dataclasses import dataclass
 
-from kkvim_gui.backend import export
+from kkvim_gui.backend import d2_job, export, navier_job
 from kkvim_gui.backend.outcome import ROLE_ACCEPTED, ROLE_RESEARCH
 from kkvim_gui.backend.request import CCCC_HALF_STEPS
 
-K_MAX = 3  # the owner's VIM-1 … VIM-3
-OWNER_NOTE = ("VIM-1, VIM-2, VIM-3 — обозначения интерфейса (решение владельца, 2026-11-16) для состояний после "
-              "завершённых полных циклов k = 1, 2, 3 одного расчёта КК-ВИМ (s = 2k, D-030): не отдельные методы, не N = 1, "
-              "2, 3 (N — число членов разделённого представления) и не обозначения авторов метода")
+K_MAX = 3  # Цикл 1 … Цикл 3 (the keys 1, 2, 3 are cycles k, never N)
+OWNER_NOTE = ("Цикл 1, Цикл 2, Цикл 3 — состояния одного расчёта КК-ВИМ после завершённых полных циклов k = 1, 2, 3 "
+              "(s = 2k, D-030); обозначения интерфейса, не обозначения авторов метода; не отдельные методы и не приближения VIM-2, VIM-3: VIM-N — приближение с N членами "
+              "(D-003; решение владельца 2026-12-02, прежние обозначения интерфейса VIM-1…3 для циклов заменены)")
 # history key of the centre value and the reference length of its normalisation, by solver
-SOURCES = {"R3": ("w_bar_centre", "a"), "CCCC-N1": ("alpha_centre", "min(a, b)"),
+SOURCES = {"R3": ("w_bar_centre", "a"), "R4": ("w_bar_centre", "a"), "SSSS-RESEARCH": ("w_bar_centre", "a"),
+           "CCCC-N1": ("alpha_centre", "min(a, b)"),
            "CCCC-N23": ("alpha_centre", "min(a, b)"), "CCCC-N46": ("alpha_centre", "min(a, b)")}
 NAVIER, D2 = "Navier", "D2"
 REFERENCE_TITLE = {NAVIER: "Навье (независимый эталон, рассчитан для этих входных данных)",
                    D2: "МКР — двумерный (D2), рассчитан для этих входных данных"}
 
 
-def label(k: int) -> str:
-    return f"VIM-{k}"
+def label(k: int, lang: str = "ru") -> str:
+    """«Цикл k» (ru) / "Cycle k" (en): the completed full cycle k of one run."""
+    return f"Cycle {k}" if lang == "en" else f"Цикл {k}"
 
 
 def cycle_text(k: int) -> str:
-    """«VIM-k (k = …, s = …: Y^{2k−1}, X^{2k})»."""
+    """«Цикл k (k = …, s = …: Y^{2k−1}, X^{2k})»."""
     return f"{label(k)} (k = {k}, s = {2 * k}: Y{_sup(2 * k - 1)}, X{_sup(2 * k)})"
 
 
@@ -80,7 +90,7 @@ def _cycles_word(k: int) -> str:
 class CycleValue:
     k: int  # 0 for the partial state s = 1
     s: int
-    label: str  # "VIM-k", or "s = 1 (k = 0)" for the partial state
+    label: str  # "Цикл k", or "s = 1 (k = 0)" for the partial state
     direction: str | None  # the half-step that produced the state ("X" for s = 2k)
     available: bool  # the solver completed s and recorded the centre value
     on_graph: bool  # available and the run ended as requested with a result field
@@ -137,9 +147,29 @@ class CycleTable:
                 "решатель заново не вызывался")
 
 
+def centre_series(outcome):
+    """(s, w_c in m) of every completed half-step whose centre value the solver recorded (the key of its route, SOURCES), in the
+    order of the history; [] if the route records none or the centre is not a node. Nothing is interpolated or substituted
+    (KK-VIM-GUI-USER-WORKFLOW-01, 5: the actual centre deflection, never max|w|)."""
+    source = SOURCES.get(outcome.solver)
+    r = outcome.request
+    if source is None or not outcome.D:
+        return []
+    key, norm = source
+    length = r.a if norm == "a" else min(r.a, r.b)
+    out = []
+    for row in outcome.history:
+        value = row.get(key)
+        if row.get("s") is not None and isinstance(value, float):
+            out.append((int(row["s"]), value * r.q * length ** 4 / outcome.D))
+    return out
+
+
 def _reference(outcome, navier, d2):
     """(kind, state, reason, w_m) of the independent reference associated with the run."""
     supports = outcome.request.supports
+    # External audit HIGH-02: a reference of another supports, scheme, input or grid gives no value (its reason is shown).
+    navier, d2 = navier_job.checked(navier, outcome.request), d2_job.checked(d2, outcome.request)
     if supports == "SSSS":
         if navier is None:
             return NAVIER, None, "эталон Навье для этого расчёта не рассчитывался", None
@@ -157,7 +187,7 @@ def _reference(outcome, navier, d2):
 
 
 def cycle_table(outcome, navier=None, d2=None) -> CycleTable:
-    """The VIM-1 … VIM-3 states of ``outcome`` with the reference of its run (``navier``/``d2`` records, or None)."""
+    """The Цикл 1 … Цикл 3 states of ``outcome`` with the reference of its run (``navier``/``d2`` records, or None)."""
     r = outcome.request
     source = SOURCES.get(outcome.solver)
     key, norm = source if source else (None, None)
@@ -167,7 +197,7 @@ def cycle_table(outcome, navier=None, d2=None) -> CycleTable:
     result_field = outcome.requested_completed and outcome.field_role in (ROLE_ACCEPTED, ROLE_RESEARCH)
     centre_node = r.n_x % 2 == 0 and r.n_y % 2 == 0
     route_reason = "" if source else (f"маршрут {outcome.solver} не записывает прогиб в центре на каждом полушаге "
-                                      "(в истории только max|w|): VIM-1…VIM-3 не показываются, расчёт заново не выполняется")
+                                      "(в истории только max|w|): Цикл 1…Цикл 3 не показываются, расчёт заново не выполняется")
 
     def state(k, s):
         name = label(k) if k else "s = 1 (k = 0)"
@@ -179,7 +209,7 @@ def cycle_table(outcome, navier=None, d2=None) -> CycleTable:
         if row is None and limit is not None and s > limit:
             return CycleValue(k, s, name, direction, False, False, None, None,
                               f"маршрут {outcome.solver} (N = {r.N}) допускает не более s = {limit}"
-                              + (" (защиты RN-5/RT-7; s ≥ 3 не предлагается)" if r.N >= 2 else "")
+                              + (" (D-075.5: K ≤ 32)" if r.N >= 2 else " (D-061)")
                               + f": состояние s = {s} не вычисляется и не подставляется")
         if row is None:
             return CycleValue(k, s, name, direction, False, False, None, None,
@@ -223,7 +253,7 @@ COLUMNS = (  # (name, unit)
 )
 DEFINITIONS = (
     f"# {OWNER_NOTE}",
-    "# VIM-k: k = s/2 completed full cycles (Y^(2k-1), X^(2k)); the row s = 1 (k = 0) is the partial initial state",
+    "# Cycle k (label «Цикл k»): k = s/2 completed full cycles (Y^(2k-1), X^(2k)); the row s = 1 (k = 0) is the partial initial state",
     "# w_KKVIM_m: stored centre value of the half-step s of this run times q * L^4 / D (L = a for SSSS N = 1, w_bar = w D / "
     "(q a^4); L = min(a, b) for CCCC, alpha = w D / (q min(a, b)^4)); never the final field, never scaled from another q",
     "# delta_w_m = w_KKVIM_m - w_reference; delta_percent = 100 * delta_w_m / w_reference; signed differences only, no "

@@ -163,22 +163,87 @@ def manifest(outcome: RunOutcome, run_meta: dict | None = None, log=(), files=No
         "log": [{"time": t, "level": level, "text": text} for t, level, text in log],
         "files": files or {},
     }
+    if outcome.certificate is not None:  # D-075: the certificate record of this run as kkvim wrote it (an optional key of schema 2)
+        data["sequence_certificate"] = _plain(outcome.certificate)
+    if outcome.source_integrity is not None:  # a result read back from a saved folder: how that folder was checked
+        data["source_integrity"] = _plain(outcome.source_integrity)
+    if outcome.quantities is not None:  # the binary64 values of D and the normalization of the run (portable reopening)
+        data["binary64_quantities"] = _plain(outcome.quantities)
     return data
 
 
 def _method(r) -> dict:
-    """The method parameters of the request that its route uses."""
-    from kkvim_gui.backend.request import CCCC_ROUTES, ROUTE_R3, ROUTE_SSSS_N46
+    """The method parameters of the request that its route uses (``request.method_keys``; R4 also its two derived flags).
 
-    if r.route == ROUTE_R3:
-        keys = ("tol_inf", "tol_E", "s_min", "s_max", "strict")
-    elif r.route == ROUTE_SSSS_N46:
-        keys = ("ssss_research", "half_steps")
-    elif r.route in CCCC_ROUTES:
-        keys = ("half_steps",)
-    else:
+    A request read back from a historical result keeps the names it could not restore in ``unavailable`` (their values
+    are written as null): a later package of the same result never presents them as known."""
+    from kkvim_gui.backend.request import ROUTE_R4, method_keys
+
+    keys = method_keys(r.route, r.certified)
+    if r.route == ROUTE_R4:
         keys = ("r4_mode", "research_mode", "stop_on_stabilization", "transform", "half_steps")
-    return {key: getattr(r, key) for key in keys}
+    method = {key: None if key in r.unavailable else getattr(r, key) for key in keys}
+    if r.unavailable:
+        method["unavailable"] = list(r.unavailable)
+    return method
+
+
+INTEGRITY_ALGORITHM = "SHA-256"
+INTEGRITY_ROLE = ("SHA-256 of every listed file of the package, computed when it was written: detects an accidental change or "
+                  "a damaged file. Ordinary digests kept in the same folder — not a signature, not a proof of the authenticity "
+                  "or the scientific validity of the result; manifest.json itself is checked by its consistency with the files, "
+                  "its input and binary64 quantities by 'manifest_quantities'. The digests are over the exact bytes: every text "
+                  "file is UTF-8 with LF line ends; transfer a package without text conversion (a ZIP archive or a binary copy; "
+                  "no line-end conversion by git, FTP ASCII mode or an editor), otherwise it is refused as changed.")
+TRANSFER_NOTE = ("Переносите пакет без преобразования текста: ZIP-архивом или побайтным копированием. Преобразование концов "
+                 "строк (git autocrlf, FTP в режиме ASCII, редактор) меняет байты файлов, и пакет не откроется: "
+                 "контрольные суммы SHA-256 не совпадут.")
+
+
+def write_text_file(path, text: str) -> Path:
+    """Write ``text`` as UTF-8 bytes exactly (LF stays LF on every platform; no newline translation): the bytes under the
+    SHA-256 digests of a package do not depend on the operating system (QA D-2)."""
+    path = Path(path)
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+def json_text(document) -> str:
+    """The JSON text of a package file (UTF-8, indent 2, LF)."""
+    return json.dumps(document, ensure_ascii=False, indent=2)
+
+
+def quantity_subject(document: dict) -> dict:
+    """The part of a manifest whose numbers the digest ``manifest_quantities`` covers: the input, D and the binary64 quantities."""
+    inp, res = document.get("input") or {}, document.get("results") or {}
+    return {"si": inp.get("si"), "grid": inp.get("grid"), "supports": inp.get("supports"), "N": inp.get("N"),
+            "D": res.get("D"), "binary64_quantities": document.get("binary64_quantities")}
+
+
+def canonical_sha256(obj) -> str:
+    """SHA-256 of the canonical JSON of ``obj`` (sorted keys, no spaces, ASCII; repr of a float is the shortest round trip,
+    the same text on every platform)."""
+    import hashlib
+
+    text = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def sha256_file(path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def integrity_block(paths: dict, document: dict | None = None) -> dict:
+    """The ``integrity`` key of the manifest: SHA-256 of every written file of ``paths`` except the manifest itself and, with
+    the manifest ``document``, of its input and binary64 quantities (``manifest_quantities``)."""
+    files = {Path(p).name: sha256_file(p) for name, p in paths.items() if name != "manifest"}
+    block = {"algorithm": INTEGRITY_ALGORITHM, "files": dict(sorted(files.items())), "role": INTEGRITY_ROLE,
+             "transfer": TRANSFER_NOTE}
+    if document is not None:
+        block["manifest_quantities"] = canonical_sha256(quantity_subject(document))
+    return block
 
 
 def _header_lines(outcome: RunOutcome) -> list[str]:
@@ -264,7 +329,8 @@ def write_result(outcome: RunOutcome, folder, run_meta=None, log=(), include_fie
     manifest_path = folder / f"manifest{suffix}.json"
     document = manifest(outcome, run_meta, log, files)
     document["moments"] = moments
-    manifest_path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    document["integrity"] = integrity_block(paths, document)
+    write_text_file(manifest_path, json_text(document))
     paths["manifest"] = manifest_path
     return paths
 
@@ -283,10 +349,10 @@ def write_moments(outcome: RunOutcome, folder, paths: dict) -> dict:
     stem = files["csv_name"][:-4]
     csv_path = folder / f"{stem}{suffix}.csv"
     csv_text = ("# TEST DATA" + chr(10) if outcome.is_demo else "") + files["csv"]
-    csv_path.write_text(csv_text, encoding="utf-8", newline="")
+    write_text_file(csv_path, csv_text)
     doc = dict(files["json"], file=csv_path.name, data_origin=outcome.origin)
     json_path = folder / f"moments{suffix}.json"
-    json_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_file(json_path, json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False))
     paths["moments"], paths["moments_json"] = csv_path, json_path
     return {"available": True, "status": doc["status"], "role": doc["role"], "file": csv_path.name,
             "document": json_path.name, "conventions": doc["conventions"],

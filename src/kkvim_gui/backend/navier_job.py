@@ -34,7 +34,9 @@ STATE_TEXT = {
     "rejected": "ввод не принят эталоном Навье",
     "error": "ошибка расчёта эталона Навье",
     FAILED: "процесс эталона Навье не дал ответа",
+    "incompatible": "эталон Навье рассчитан для другой задачи: с этим расчётом не сравнивается",
 }
+INCOMPATIBLE = "incompatible"
 
 
 def worker_input(request, loads) -> dict:
@@ -144,3 +146,33 @@ def point_record(job_record: dict, request) -> dict:
             "error_bound_coef": point["error_bound_coef"], "M": job_record["M"], "x": job_record["x"],
             "y": job_record["y"], "D": job_record["D"], "method": job_record.get("method", ""),
             "source": job_record.get("source", ""), "versions": job_record.get("versions", {})}
+
+
+def compatibility_problem(record: dict | None, request) -> str:
+    """Why the point record ``record`` is not the Navier reference of the run ``request`` ("" if it is; audit HIGH-02).
+
+    Navier is the SSSS continuum solution: only an SSSS run is compared with it, for exactly the same a, b, h, E, nu and q,
+    at the plate centre (a/2, b/2) as the worker evaluates it. Its
+    discretisation (the series truncation M) is its own and is not required to match the grid of the run. A record without
+    values (pending, failed, ...) is checked for the supports only."""
+    if record is None:
+        return ""
+    if request.supports != "SSSS":
+        return f"эталон Навье — решение для SSSS, а расчёт — {request.supports}"
+    if record.get("state") != OK:
+        return ""
+    wrong = [key for key in (*INPUT_KEYS, "q") if record.get(key) != getattr(request, key)]
+    if wrong:
+        return "эталон рассчитан для других входных данных (" + ", ".join(
+            f"{key}: эталон {record.get(key)!r}, расчёт {getattr(request, key)!r}" for key in wrong) + ")"
+    if (record.get("x"), record.get("y")) != (request.a / 2.0, request.b / 2.0):
+        return f"точка эталона ({record.get('x')!r}, {record.get('y')!r}) m — не центр пластины (a/2, b/2)"
+    return ""
+
+
+def checked(record: dict | None, request) -> dict | None:
+    """``record`` if it is the Navier reference of ``request``, otherwise a record without values that states the reason."""
+    problem = compatibility_problem(record, request)
+    if not problem:
+        return record
+    return {"state": INCOMPATIBLE, "reason": f"{STATE_TEXT[INCOMPATIBLE]} — {problem}"}

@@ -207,14 +207,17 @@ def test_linear_saved_folder_still_opens_the_linear_window(qtbot, tmp_path):
     gui.main_window.close()
 
 
-def test_start_page_opens_the_separate_window(qtbot):
+def test_the_model_choice_shows_the_r11_panel(qtbot):
+    """KK-VIM-GUI-USER-WORKFLOW-01: R11 is chosen in «Модель расчёта» of the setup; its existing panel is shown there."""
     gui = GuiApplication(Session(settings=None))
     qtbot.addWidget(gui.main_window)
-    gui.main_window.start_view.nonlinear_button.click()
-    qtbot.addWidget(gui.nonlinear_window)
-    assert isinstance(gui.nonlinear_window, NonlinearRunWindow) and gui.nonlinear_window.isVisible()
+    gui.main_window.show()
+    gui.main_window.new_project()
+    gui.main_window.setup_model.set_choice(model="r11")
+    panel = gui.main_window.setup_view.pages.currentWidget()
+    assert isinstance(panel, NonlinearRunWindow) and panel.isVisible() and panel is gui.model_panels["r11"]
     assert gui.main_window.nav.buttons.keys() == {"start", "setup", "run"}  # the linear navigation is unchanged
-    gui.nonlinear_window.close()
+    gui.main_window.close()
 
 
 def test_command_of_the_job():

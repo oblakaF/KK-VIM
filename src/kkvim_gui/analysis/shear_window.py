@@ -22,11 +22,12 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QComboBox, QFileDialog, QMainWindow, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
-from kkvim_gui.analysis.plot_tools import FIGURE_MIN_HEIGHT, ChartInfo, ChartTools, Curve, FieldPublisher, default_style, outcome_identity, outcome_meta
-from kkvim_gui.analysis.results import Figure, FieldFigure, NodeSelector, RowsModel, fmt, labelled, padded, page, scrolled, table_view, toolbar
+from kkvim_gui.analysis.plot_tools import FIGURE_MIN_HEIGHT, ChartInfo, ChartTools, Curve, FieldPublisher, default_style, outcome_identity, outcome_meta, relabel_legend
+from kkvim_gui.analysis.results import (Figure, FieldFigure, NodeSelector, RowsModel, expander, fmt, labelled, padded, page, scrolled,
+                                     table_view, toolbar)
 from kkvim_gui.backend import shear_job as sj
 from kkvim_gui.backend import shear_package as spk
-from kkvim_gui.widgets.common import FigureLanguageSwitch, Note, fit_to_screen, label
+from kkvim_gui.widgets.common import FigureLanguageSwitch, fit_to_screen, label
 
 TITLE = "КК-ВИМ — теории со сдвигом (R8/R9), анализ"
 BANNER = ("R8/R9, исследовательская реализация (D-072): RESEARCH_ONLY / NOT_QUALIFIED. КК-МВИ для трёх полей (w, ψx, ψy) — расширение "
@@ -104,6 +105,12 @@ class ShearChart(Figure):
         self.plot.setLabel("bottom", xl)
         self.plot.setLabel("left", yl)
         show_marks(self, lang)
+        self.relabel()
+
+    def relabel(self):
+        """The legend on the screen: the short legend of every curve in the figure language (GUI-D03)."""
+        lang = self.session.figure_language
+        relabel_legend(self.plot, {self.items[key]: legend(lang) for key, _, legend, *_ in getattr(self, "specs", ())})
 
     def add_curve(self, key, name, legend, xy, rows, colour, symbol="o", dash="solid", index=0, width=2):
         t = self.session.tokens
@@ -112,6 +119,7 @@ class ShearChart(Figure):
         item = self.plot.plot(pen=pen, symbol=symbol, symbolSize=6, symbolBrush=t.get(colour, colour), name=name)
         self.items[key] = item
         self.specs.append((key, name, legend, xy, rows, default_style(index, "solid" if dash == "none" else dash, symbol)))
+        self.relabel()
         return item
 
     def redraw(self):
@@ -260,8 +268,18 @@ class ShearAnalysisWindow(QMainWindow):
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(Note(BANNER if pkg.has_result else BANNER + f" Этот пакет — защитная остановка {pkg.doc['status']}: числового "
-                           "результата нет, показаны только статус и история.", "info" if pkg.has_result else "warning"))
+        from kkvim_gui.analysis.model_header import ModelHeader
+
+        doc = pkg.doc
+        note = BANNER if pkg.has_result else BANNER + f" Этот пакет — защитная остановка {doc['status']}: числового " \
+            "результата нет, показаны только статус и история."
+        execution = ("success", f"пакет сохранён · {doc['status']}, s = {doc['s']}") if pkg.has_result else \
+            ("error", f"защитная остановка {doc['status']}: числового результата нет")
+        self.model_header = ModelHeader(self, session, "КК-ВИМ: анализ R8/R9", f"{spk.NAMES[doc['theory']][0]} · {pkg.folder.name}",
+                                        "КК-МВИ R8/R9, исследовательская реализация (D-072)", execution, doc["application_status"],
+                                        note, protective=not pkg.has_result)
+        self.banner = self.model_header.banner
+        lay.addWidget(self.model_header)
         self.report_button = QPushButton("Отчёт…")
         self.report_button.setToolTip("Полный отчёт: PDF, рисунки, таблицы и манифест с SHA-256")
         self.report_button.clicked.connect(self.choose_report_folder)
@@ -348,7 +366,10 @@ class ShearAnalysisWindow(QMainWindow):
             signal.connect(lambda *_: self.update_fields())
         self.field.nodeSelected.connect(lambda i, j: (self.at_x.set_index(i), self.at_y.set_index(j)))
         col = QVBoxLayout()
-        for w in (self.field_note, self.field, self.sec_x, self.sec_y):
+        # the explanation of the shown values (cells to nodes, the two tau at z = 0): collapsed above the field; the status itself is
+        # in the header, in the strip and on every figure
+        self.field_note_button, note_box = expander("Пояснения к величинам поля", self.field_note)
+        for w in (note_box, self.field, self.sec_x, self.sec_y):
             col.addWidget(w)
         bar1 = toolbar(labelled("Величина", self.quantity))
         bar2 = toolbar(labelled("сечение по x при", self.at_y), labelled("по y при", self.at_x))

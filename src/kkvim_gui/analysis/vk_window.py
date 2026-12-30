@@ -43,6 +43,7 @@ from kkvim_gui.analysis.plot_tools import (
     default_style,
     outcome_identity,
     outcome_meta,
+    relabel_legend,
 )
 from kkvim_gui.analysis.results import (
     FieldFigure,
@@ -59,7 +60,7 @@ from kkvim_gui.analysis.results import (
 )
 from kkvim_gui.backend import vk_job as vj
 from kkvim_gui.backend import vk_package as vpk
-from kkvim_gui.widgets.common import FigureLanguageSwitch, Note, fit_to_screen, label
+from kkvim_gui.widgets.common import FigureLanguageSwitch, fit_to_screen, label
 
 BANNER = {
     "R10": ("R10, исследовательская реализация (D-073): RESEARCH / NOT_QUALIFIED. Фон Карман, смешанная форма (w, F), алгоритм II "
@@ -138,6 +139,12 @@ class VKChart(Figure):
         self.plot.setLabel("bottom", xl)
         self.plot.setLabel("left", yl)
         show_marks(self, lang)
+        self.relabel()
+
+    def relabel(self):
+        """The legend on the screen: the short legend of every curve in the figure language (GUI-D03)."""
+        lang = self.session.figure_language
+        relabel_legend(self.plot, {self.items[key]: legend(lang) for key, _, legend, *_ in getattr(self, "specs", ())})
 
     def add_curve(self, key, name, legend, xy, rows, colour, symbol="o", dash="solid", index=0, width=2):
         t = self.session.tokens
@@ -146,6 +153,7 @@ class VKChart(Figure):
         item = self.plot.plot(pen=pen, symbol=symbol, symbolSize=7, symbolBrush=t.get(colour, colour), name=name)
         self.items[key] = item
         self.specs.append((key, name, legend, xy, rows, default_style(index, dash, symbol)))  # "none": points only (also in the publication figure)
+        self.relabel()
         return item
 
     def redraw(self):
@@ -301,7 +309,18 @@ class VKAnalysisWindow(QMainWindow):
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(Note(BANNER[self.family], "info"))
+        from kkvim_gui.analysis.model_header import ModelHeader
+
+        doc = pkg.doc
+        accepted = doc.get("levels_accepted") or 0
+        execution = ("success" if doc["status"] == "COMPLETED_ALL_LEVELS" else "warning" if accepted else "error",
+                     f"{doc['status']} · принято уровней {accepted} (запрошено {doc.get('levels_requested', '—')})")
+        decision = {"R10": "D-073", "R12": "D-074"}[self.family]
+        self.model_header = ModelHeader(self, session, f"КК-ВИМ: анализ {self.family}", pkg.folder.name,
+                                        f"{self.family}, исследовательская реализация ({decision})", execution,
+                                        doc["application_status"], BANNER[self.family], protective=not accepted)
+        self.banner = self.model_header.banner
+        lay.addWidget(self.model_header)
         self.report_button = QPushButton("Отчёт…")
         self.report_button.setToolTip("Полный отчёт расчёта: PDF, рисунки PNG, таблицы CSV и манифест с SHA-256")
         self.report_button.clicked.connect(self.choose_report_folder)

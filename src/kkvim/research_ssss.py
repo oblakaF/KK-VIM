@@ -217,12 +217,13 @@ def _orchestrate(r, n_x, n_y, N, half_steps) -> cr.CoupledRun:
             eps_E = discrete_energy(grid_x, grid_y, d, D, q).norm_a / energy.norm_a
         stab_ok = None if eps_inf is None else bool(eps_inf <= cr.TOL_INF and eps_E <= cr.TOL_E)
         w_max = float(np.max(np.abs(w_now)))
+        w_centre = cr.centre_value(w_now, n_x, n_y)  # OBSERVATION: w_bar of the cell at the centre node (StepLog.w_centre)
         X, Y = new_X, new_Y
         previous_field = w_now
 
         def log(guards, reason, qr_done=False, qr_error=None, P_qr=None):
             steps.append(cr._log(s, direction, eta, rank, cond_A, cond_M, energy, w_max, eps_inf, eps_E, guards, qr_done,
-                                 qr_error, P_qr, reason, eta_initial, refined, m_s, stab_ok))
+                                 qr_error, P_qr, reason, eta_initial, refined, m_s, stab_ok, w_centre=w_centre))
 
         if not (energy.P < 0.0):
             log(None, ERROR_DEGENERATE)

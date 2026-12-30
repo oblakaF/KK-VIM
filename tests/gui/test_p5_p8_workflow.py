@@ -203,7 +203,7 @@ def test_snap_values_window_and_csv_hold_only_stored_values(ssss, tmp_path):
     import csv
 
     rows = list(csv.reader(line for line in lines if not line.startswith("#")))[1:]
-    assert {r[0] for r in rows} == {"KK-VIM, N = 1"} and [float(r[-1]) for r in rows] == [e[-1] for e in expected]
+    assert {r[0] for r in rows} == {"VIM-1"} and [float(r[-1]) for r in rows] == [e[-1] for e in expected]
     assert repr(m.y) not in text and repr(m.y / 1000.0) not in text  # no Snap position (G16)
 
 
@@ -277,7 +277,7 @@ def test_export_is_identical_in_light_and_dark_theme_and_has_no_overlay(ssss, tm
     w.session.set_theme("light", persist=False)
     assert light == dark  # G15
     spec = t.spec("en")
-    assert [s.label for s in spec.series] == ["KK-VIM, N = 1"] and spec.lang == "en"  # the drawn curve only, no marker
+    assert [s.label for s in spec.series] == ["VIM-1"] and spec.lang == "en"  # the drawn curve only, no marker
 
 
 def test_copy_figure_puts_raster_and_svg_in_the_clipboard(ssss):
@@ -315,8 +315,8 @@ def test_cccc_n2_cycles_offer_only_what_was_computed(main, qtbot):
     menu = t.lines_button.menu()
     menu.aboutToShow.emit()
     enabled = {a.text(): a.isEnabled() for a in menu.actions() if a.isCheckable()}
-    assert enabled["VIM-1"] and not enabled["VIM-2"] and not enabled["VIM-3"]
-    assert [s.label for s in t.spec("en").series if s.label][0].startswith("KK-VIM VIM-1")
+    assert enabled["Цикл 1"] and not enabled["Цикл 2"] and not enabled["Цикл 3"]
+    assert [s.label for s in t.spec("en").series if s.label][0].startswith("Cycle 1")
     components = {c.id: c for c in rd.components(w)}
     assert components["vim_cycles"].available
     reasons = [c.reason for c in w.cycles.table.cycles if not c.on_graph]
@@ -437,7 +437,7 @@ def test_series_lines_menu_and_switches_are_one_state_and_the_saved_graph_has_no
     tab.toggles["navier"].setChecked(True)
     assert t.is_shown("navier")
     labels = [s.label for s in t.spec("en").series]
-    assert "KK-VIM (a run at every q)" in labels and any(label.startswith("Navier") for label in labels)
+    assert "KK-VIM" in labels and any(label.startswith("Navier") for label in labels)
     rows = t.curve("kkvim").rows()
     assert [r[0] for r in rows] == [p.q for p in fig.source_records("kkvim")]  # Pa, the stored order
     pix = fig.export_pixmap()

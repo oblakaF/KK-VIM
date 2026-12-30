@@ -15,12 +15,14 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 pytest.importorskip("pyqtgraph")
 
+from kkvim_gui.analysis.results import MM, fmt  # noqa: E402
 from kkvim_gui.analysis.window import AnalysisWindow  # noqa: E402
 from kkvim_gui.app import GuiApplication  # noqa: E402
 from kkvim_gui.backend import d2_job, kkvim_adapter  # noqa: E402
@@ -66,7 +68,10 @@ class InlineD2:
         self.polls -= 1
         if self.polls > 0:
             return None
-        from kkvim_d2_worker import compute
+        if self.inputs.get("contract") == d2_job.WORKERS["SSSS"][1]:  # SSSS: the full discrete Pi_h worker
+            from kkvim_ssss_fd_worker import compute
+        else:
+            from kkvim_d2_worker import compute
 
         return d2_job.parse_output(json.dumps(compute(self.inputs)), self.inputs)
 
@@ -111,15 +116,23 @@ def finish(main, qtbot, timeout=60000):
 
 # --- setup ------------------------------------------------------------------------------------------------------------
 
-def test_d2_is_a_clear_choice_for_cccc_only(main):
+def test_d2_is_a_clear_choice_and_ssss_gets_its_own_scheme(main):
+    """KK-VIM-LIVE-LINEAR-COMPARISON-01: the same choice computes D2 for CCCC and the full discrete Pi_h for SSSS; the texts name
+    the scheme of the supports, D2 is never named for SSSS."""
     sv, m = main.setup_view, main.setup_model
     assert SetupState().with_d2 is True
     m.set_choice(supports="SSSS", N=1)
-    assert not sv.d2.isVisibleTo(sv) and sv.ssss_independent.isVisibleTo(sv)
-    assert "Навье рассчитывается автоматически" in sv.ssss_independent.text() and "не применяется" in sv.ssss_independent.text()
-    assert not m.state.d2  # never for SSSS, whatever the switch
+    assert sv.d2.isVisibleTo(sv) and sv.analytic.isVisibleTo(sv)
+    assert sv.d2.text().startswith("МКР — полная дискретная задача Π_h") and "D2" not in sv.d2.text()
+    assert "Навье" in sv.analytic.text() and "автоматически" in sv.analytic.text()
+    assert not m.state.d2 and not sv.d2.isChecked() and m.state.with_fd_ssss is False  # SSSS: off by default
+    sv.d2.setChecked(True)
+    assert m.state.with_fd_ssss and m.state.with_d2 and m.state.d2  # the SSSS choice; the CCCC choice is untouched
+    assert "SSSS (Π_h)" in method_text(m.state) and to_config(m.state)["method"]["independent_d2"] is True
+    sv.d2.setChecked(False)
+    assert not m.state.with_fd_ssss and m.state.with_d2
     m.set_choice(supports="CCCC")
-    assert sv.d2.isVisibleTo(sv) and sv.d2.isChecked() and not sv.ssss_independent.isVisibleTo(sv)
+    assert sv.d2.isVisibleTo(sv) and sv.d2.isChecked() and "Навье" not in sv.analytic.text()
     assert sv.d2.text().startswith("МКР — двумерный (D2)") and sv.d2.property("helpTopic") == "verification.d2"
     assert m.state.d2 and "МКР — двумерный (D2)" in method_text(m.state)
     assert to_config(m.state)["method"]["independent_d2"] is True
@@ -170,12 +183,28 @@ def test_without_the_choice_and_for_ssss_there_is_no_d2(main, qtbot):
     assert not run.d2_requested and run.d2 is None and not InlineD2.created
     assert main.run_view.d2_text(run) == "не выбран"
     main.set_state("setup")
-    main.setup_model.set_choice(supports="SSSS", N=1, with_d2=True)
+    main.setup_model.set_choice(supports="SSSS", N=1, with_d2=True)  # the CCCC choice never starts anything for SSSS
     for key, text in (("n_x", "16"), ("n_y", "8"), ("a", "2")):
         main.setup_model.set_text(key, text)
     run = main._start_run()
     finish(main, qtbot)
     assert not run.d2_requested and run.d2 is None and not InlineD2.created
+    main.set_state("setup")
+    main.setup_model.set_choice(with_fd_ssss=True)  # SSSS with its own choice: the SSSS worker, never D2
+    run = main._start_run()
+    finish(main, qtbot)
+    assert run.d2_requested and run.d2["state"] == "ok" and run.d2["scheme"] == "SSSS_FULL_DISCRETE"
+    assert [c.inputs["contract"] for c in InlineD2.created] == ["kkvim-ssss-fd-worker/1"]
+    from kkvim_gui.analysis.d2_tab import D2Tab, tab_title
+    from kkvim_gui.figures.text import fig_text
+
+    tab = D2Tab(main.session, run.outcome, run)
+    qtbot.addWidget(tab)
+    assert tab_title(run.d2) == "МКР SSSS" and tab.short == "МКР SSSS"
+    for lang in ("ru", "en"):  # the SSSS tab never names D2
+        assert "D2" not in fig_text(lang, tab.title_x, y=0.5) and "D2" not in fig_text(lang, tab.title_y, x=0.5)
+        assert "D2" not in fig_text(lang, tab.legend_key)
+    assert not any("D2" in str(text) for row in tab.result_rows for text in row)
 
 
 def test_stop_during_d2_stops_d2_only_and_keeps_kkvim(main, qtbot, monkeypatch):
@@ -298,7 +327,23 @@ def test_analysis_has_the_d2_tab_and_the_executed_row(main, qtbot, tmp_path):
     assert titles[titles.index("Сравнение с эталоном") + 1] == "МКР D2"
     c = w.comparison.comparison
     assert [r.reference.kind for r in c.rows] == ["D2_live", "published", "D2", "FEM"]
-    assert c.rows[0].reference.beta == 0.0012759787033572092 and c.rows[0].beta_kkvim == 0.0012741269462195456
+    d2 = c.rows[0]
+    assert d2.reference.beta == 0.0012759787033572092  # the independent D2 reference: exact
+    # The KK-VIM side is derived from this run, not compared with a fixed binary64 value: CCCC N = 1 assumes classical BLAS
+    # dot products (D-061, P4), whose last bits depend on the execution environment (AGENTS.md section 4).
+    o = run.outcome
+    (i,), (j,) = np.flatnonzero(o.x == o.request.a / 2), np.flatnonzero(o.y == o.request.b / 2)  # the node at (a/2, b/2)
+    w_c = float(o.w[i, j])
+    beta = w_c * o.D / (o.request.q * o.request.a ** 4)  # beta = w_c D / (q a^4), the operation order of the comparison
+    assert c.centre == {"i": int(i), "j": int(j), "x": float(o.x[i]), "y": float(o.y[j])}
+    assert c.w_centre_m == w_c and c.D == o.D and c.beta == beta
+    for row in c.rows:
+        assert row.beta_kkvim == beta
+        assert row.delta == beta - row.reference.beta  # signed, from the current reference
+        assert row.rel_pct == (beta - row.reference.beta) / row.reference.beta * 100.0
+    assert d2.delta_w_m == w_c - d2.reference.w_centre_m
+    assert w.overview.comparison_rows[0] == ("КК-ВИМ — w в центре", f"{fmt(w_c * MM, 8)} mm")
+    assert ("β КК-ВИМ / β эталона", f"{fmt(beta, 8)} / {fmt(d2.reference.beta, 8)}") in w.overview.comparison_rows
     assert w.overview.comparison_rows[1][0].startswith("МКР — двумерный (D2), рассчитан")
     tab = w.d2_tab
     assert tab.state_label.text().endswith("МКР D2 рассчитан") and tab.difference is not None

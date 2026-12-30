@@ -1,0 +1,110 @@
+# KK-VIM quick checks of a push (KK-VIM-CI-DEDUP-OPTIMIZATION-01).
+#
+# A push to any branch runs only these short checks; the full core CI (ci.yml), the full GUI CI and the cross-platform
+# transfer (gui.yml) run once per PR revision on pull_request. A push to main after a merge runs the same short post-merge
+# smoke, without the changed tests (the PR gate ran them in full).
+#
+#   uv lock --check; git diff --check over the pushed range; the pre-commit hook self-test (scripts/ci/hook_selftest.sh);
+#   a short smoke subset of existing tests (SMOKE below); on a branch push the test modules changed in the pushed range,
+#   each in its own suite (scripts/ci/ci_test_suites.py: core in the environment without the gui extra, gui with it).
+
+name: Quick checks
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the superseded quick run; on main every post-merge run finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  UV_PYTHON: "3.13"
+  UV_PYTHON_DOWNLOADS: never
+  PYTHONIOENCODING: utf-8
+  QT_QPA_PLATFORM: offscreen
+  # Existing fast tests (165 tests, about 6 s locally): package independence (D-028), the GUI process boundary, the
+  # command line and the first half-step of the solver.
+  SMOKE: >-
+    tests/test_package_independence.py
+    tests/test_gui_independence.py
+    tests/test_gui_process_protocol.py
+    tests/kkvim/test_cli.py
+    tests/kkvim/test_first_halfstep.py
+
+jobs:
+  quick:
+    name: Quick checks (push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"
+
+      # The pushed range: before..sha; for a new branch (or a before outside the history) the merge base with main.
+      - name: Pushed range
+        id: range
+        run: |
+          before='${{ github.event.before }}'
+          if [ -n "$before" ] && [ "$before" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$before^{commit}" 2>/dev/null; then
+            base=$before
+          else
+            base=$(git merge-base origin/main HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -n 1)
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "range: $base..$GITHUB_SHA"; git log --oneline "$base..$GITHUB_SHA" | head -n 50
+
+      - name: Check that uv.lock is up to date
+        run: uv lock --check
+
+      - name: git diff --check over the pushed range
+        run: git diff --check "${{ steps.range.outputs.base }}" HEAD
+
+      - name: Pre-commit hook self-test
+        run: sh scripts/ci/hook_selftest.sh
+
+      - name: Install the package and locked dependencies
+        run: uv sync --locked
+
+      - name: Smoke subset (existing tests)
+        run: uv run --no-sync python -m pytest -q -rs $SMOKE
+
+      - name: Changed test modules, core suite
+        id: changed
+        if: github.ref != 'refs/heads/main'
+        env:
+          PYTHONPATH: scripts/ci
+        run: |
+          git diff --name-only --diff-filter=AMR "${{ steps.range.outputs.base }}" HEAD -- 'tests/*test_*.py' | sort -u > changed-tests.txt
+          echo "changed test modules: $(wc -l < changed-tests.txt)"; cat changed-tests.txt
+          if [ ! -s changed-tests.txt ]; then echo "gui=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          mapfile -t files < changed-tests.txt
+          if uv run --no-sync python scripts/ci/ci_test_suites.py has-gui "${files[@]}"; then echo "gui=true" >> "$GITHUB_OUTPUT"; else echo "gui=false" >> "$GITHUB_OUTPUT"; fi
+          rc=0; uv run --no-sync python -m pytest -q -rs -p ci_test_suites --kkvim-suite=core "${files[@]}" || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]  # 5: only gui tests among the changed modules
+
+      - name: Qt system libraries
+        if: steps.changed.outputs.gui == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      - name: Changed test modules, gui suite (one pytest process per module)
+        if: steps.changed.outputs.gui == 'true'
+        run: |
+          uv sync --locked --extra gui --group gui-test
+          mapfile -t files < changed-tests.txt
+          uv run --no-sync python scripts/ci/ci_test_suites.py run-modules changed-gui "${files[@]}"

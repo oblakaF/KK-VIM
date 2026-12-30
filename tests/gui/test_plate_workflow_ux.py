@@ -108,7 +108,7 @@ def test_n_list_is_plain_and_the_route_status_is_separate(main):
         assert [sv.N.itemText(i) for i in range(sv.N.count())] == ["1", "2", "3", "4", "5", "6"]
     m.set_choice(supports="SSSS", N=1)
     assert "RESEARCH" not in sv.route_status.text() and sv.route_status.property("status") == "success"
-    assert sv.cccc_warning.text.text() == "Исследовательский режим — научная квалификация не завершена."
+    assert sv.cccc_warning.text() == "Исследовательский режим — научная квалификация не завершена."  # a plain line, not a banner
     labels = " ".join(texts_of(sv))
     assert "Разбиение по X (nₓ)" in labels and "Число членов N" in labels and "SSSS — шарнирное опирание" in \
         sv.supports.buttons["SSSS"].text() and "CCCC — жёсткая заделка" in sv.supports.buttons["CCCC"].text()
@@ -228,7 +228,7 @@ def test_analysis_tabs_and_live_navier_comparison(main, qtbot):
     run = run_single(main, qtbot)
     window = AnalysisWindow(main.session, main.run_rows(), run=run)
     qtbot.addWidget(window)
-    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [*SOLVER_TABS, "Циклы VIM-1–3",
+    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [*SOLVER_TABS, "Циклы 1–3",
         "Моменты и напряжения"]  # R6 tab
     assert SOLVER_TABS == ("Результат", "Прогиб", "Сечения", "Значения в узлах", "Итерации", "Диагностика",
                            "Сравнение с эталоном")
@@ -600,12 +600,13 @@ def test_setup_explains_grid_intervals_references_and_statuses(main):
     plate(m, "16", "8")
     assert "интервалов" in sv.grid_note.text() and "17 × 9" in sv.grid_note.text()
     assert "проверяет решатель" in sv.grid_note.text()
-    assert "МКЭ в программе не рассчитывается" in sv.fem_note.text()
+    assert not hasattr(sv, "fem_note")  # the false statement that FEM is not computed is gone: FEM is a live method
+    assert sv.cmp_fem.text().startswith("МКЭ") and sv.cmp_fem.isVisibleTo(sv)
     assert "не являются принятым научным результатом" in sv.diagnostic_note.text()
     m.set_choice(N=2)
     assert "PROVISIONAL / NOT_QUALIFIED" in sv.route_status.text() and "не ошибка решателя" in sv.route_status.text()
     m.set_choice(N=1)
-    assert "Навье рассчитывается автоматически" in sv.ssss_independent.text()
+    assert "рассчитывается автоматически" in sv.analytic.text() and "Навье" in sv.analytic.text()
 
 
 def test_c_series_curves_start_from_the_setup_choice_and_stay_display_only(main, qtbot):

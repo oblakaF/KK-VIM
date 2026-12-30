@@ -140,16 +140,15 @@ def test_r10_stop_leaves_no_package_and_no_process(qapp, tmp_path):
 
 def test_six_models_on_the_start_view(qapp, tmp_path):
     gui = GuiApplication(Session(settings=None), protocol_dir=tmp_path / "proto")
-    sv = gui.main_window.start_view
-    names = [b.text() for b in (sv.kirchhoff_button, sv.shear_button, sv.nonlinear_button, sv.geometric_button, sv.combined_button)]
-    assert names[3].startswith("Геометрическая нелинейность (R10") and names[4].startswith("Физическая и геометрическая нелинейность (R12)")
-    sv.geometric_button.click()
-    sv.combined_button.click()
+    setup = gui.main_window.setup_view  # «Модель расчёта» of the setup (KK-VIM-GUI-USER-WORKFLOW-01)
+    names = [setup.model_combo.itemText(i) for i in range(setup.model_combo.count())]
+    assert names[4].startswith("Геометрическая нелинейность (R10") and names[5].startswith("Физическая и геометрическая нелинейность (R12)")
+    for key in ("r10", "r12"):
+        gui.main_window.setup_model.set_choice(model=key)
     qapp.processEvents()
-    assert set(gui.vk_windows) == {"R10", "R12"} and gui.vk_windows["R12"].bc.currentData() == "CC-IMM"
-    for x in list(gui.vk_windows.values()):
-        x.close()
-        x.deleteLater()
+    assert {"r10", "r12"} <= set(gui.model_panels) and gui.model_panels["r12"].bc.currentData() == "CC-IMM"
+    gui.main_window.close()
+    gui.main_window.deleteLater()
     gui.main_window.runs.shutdown()
     gui.main_window.close()
     gui.main_window.deleteLater()

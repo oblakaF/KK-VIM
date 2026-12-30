@@ -1,0 +1,239 @@
+# KK-VIM GUI continuous integration (external audit MEDIUM-04), alongside the core CI (ci.yml).
+#
+# Events (KK-VIM-CI-DEDUP-OPTIMIZATION-01): pull_request (the single full gate of a PR revision) and manual
+# workflow_dispatch; an ordinary push runs only the quick checks (quick.yml).
+#
+# gui-shard / gui-tests: the locked environment WITH the gui extra and the gui-test group (Qt, pyqtgraph, scikit-fem,
+#   pytest-qt), Qt offscreen, Windows and Ubuntu x Python 3.13 and 3.14. The GUI CI runs the gui suite of
+#   scripts/ci/ci_test_suites.py: every test that needs the gui extra (Qt windows, FEM worker); the Qt-free GUI backend tests
+#   belong to the core suite (ci.yml) and are no longer run twice. The suite is split by module into GUI_SHARDS shards
+#   with a deterministic plan (scripts/ci/gui_weights.json); every module runs in its own pytest process (no module inherits
+#   the Qt objects of the modules before it). "GUI tests (os, Python x)" is the aggregate check: every gui test planned in
+#   exactly one shard, every planned module finished with all its tests in its JUnit report, no failure and no skip for a
+#   missing GUI dependency (scripts/ci/skip_report.py); skips for optional historical fixtures are listed by reason.
+# transfer-*: the real cross-platform check of saved results (scripts/saved_result_transfer_check.py; D-078, QA D-1/D-2):
+#   packages written on Windows and on Linux, exchanged as workflow artifacts (bytes preserved, SHA-256 checked), read on the
+#   other platform with its own arithmetic. Once per PR revision. No dependency or scientific policy is changed here.
+
+name: GUI CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON_DOWNLOADS: never
+  PYTHONIOENCODING: utf-8
+  QT_QPA_PLATFORM: offscreen
+  GUI_SHARDS: 2  # must equal the length of the shard matrix below (checked by the aggregate job)
+
+jobs:
+  gui-shard:
+    name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }}, shard ${{ matrix.shard }}/2)
+    runs-on: ${{ matrix.os }}
+    # measured locally (Windows, module by module): 250 s of tests per shard; the old single-process job ran 330 min
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13", "3.14"]
+        shard: [1, 2]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"
+
+      # System libraries the Qt platform plugins load on a bare Ubuntu runner (not Python dependencies of the project).
+      - name: Qt system libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      - name: Install the package with the gui extra and the gui-test group (locked)
+        run: uv sync --locked --extra gui --group gui-test
+
+      - name: Confirm Qt, pyqtgraph, scikit-fem and pytest-qt are installed and Qt starts offscreen
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import sys, PySide6, pyqtgraph, skfem, pytestqt, numpy, scipy
+          from PySide6.QtWidgets import QApplication
+          app = QApplication([])
+          print(sys.version)
+          print("PySide6", PySide6.__version__, "| pyqtgraph", pyqtgraph.__version__, "| scikit-fem", skfem.__version__,
+                "| pytest-qt", pytestqt.__version__ if hasattr(pytestqt, "__version__") else "installed",
+                "| numpy", numpy.__version__, "| scipy", scipy.__version__, "| Qt platform", app.platformName())
+          EOF
+
+      - name: Run the modules of this shard (one pytest process per module)
+        run: uv run --no-sync python scripts/ci/ci_test_suites.py run-shard ${{ matrix.shard }} "$GUI_SHARDS" gui-out --weights scripts/ci/gui_weights.json
+
+      - name: Skip reasons of this shard
+        if: always()
+        run: uv run --no-sync python scripts/ci/skip_report.py --title "GUI shard ${{ matrix.shard }}" gui-out/junit
+
+      - name: Keep the shard results (plan, node ids, module exit codes, JUnit reports)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.os }}-${{ matrix.python }}-shard-${{ matrix.shard }}
+          path: gui-out/
+          if-no-files-found: warn
+
+  gui-tests:
+    name: GUI tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: gui-shard
+    if: ${{ !cancelled() }}  # also after a failed shard: the aggregate check reports what failed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gui-${{ matrix.os }}-${{ matrix.python }}-shard-*
+          path: shards
+
+      # Fails if a shard is missing or unfinished, a module failed or reported fewer results than tests, or a gui test is
+      # in no shard or in two (standard library only: no project environment needed).
+      - name: Every gui test in exactly one shard and reported
+        run: python scripts/ci/ci_test_suites.py verify "$GUI_SHARDS" shards
+
+      - name: Results and skip reasons of all shards
+        if: always()
+        run: python scripts/ci/skip_report.py --title "GUI tests ${{ matrix.os }} ${{ matrix.python }}" shards
+
+  transfer-write:
+    name: Saved-result transfer, write (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      UV_PYTHON: "3.14"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"
+      - name: Install the package and locked dependencies
+        run: uv sync --locked
+      - name: Write the packages (real computations on this platform)
+        run: |
+          uv run --no-sync python scripts/saved_result_transfer_check.py write transfer
+          uv run --no-sync python -c "import hashlib; print(hashlib.sha256(open('transfer/packages.zip','rb').read()).hexdigest(), 'packages.zip')" > transfer/packages.zip.sha256
+          cat transfer/packages.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transfer-${{ matrix.os }}
+          path: |
+            transfer/packages.zip
+            transfer/packages.zip.sha256
+            transfer/expected.json
+          if-no-files-found: error
+
+  transfer-read:
+    name: Saved-result transfer, ${{ matrix.writer }} -> ${{ matrix.os }}
+    needs: transfer-write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, writer: windows-latest}
+          - {os: windows-latest, writer: ubuntu-latest}
+    env:
+      UV_PYTHON: "3.14"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"
+      - name: Install the package and locked dependencies
+        run: uv sync --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: transfer-${{ matrix.writer }}
+          path: received
+      - name: SHA-256 of the received archive equals the writer's
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import hashlib
+          want = open("received/packages.zip.sha256", encoding="utf-8").read().split()[0]
+          got = hashlib.sha256(open("received/packages.zip", "rb").read()).hexdigest()
+          print("writer", want); print("reader", got)
+          raise SystemExit(0 if got == want else "packages.zip changed in transfer")
+          EOF
+      - name: Writer and reader environments
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import json, platform, sys, numpy
+          print("writer:", json.dumps(json.load(open("received/expected.json", encoding="utf-8"))["writer"], indent=1))
+          print("reader:", json.dumps({"platform": platform.platform(), "python": sys.version, "machine": platform.machine(),
+                                       "libc": platform.libc_ver(), "numpy": numpy.__version__}, indent=1))
+          EOF
+      - name: Read and verify on this platform (pow() of reader = writer per package)
+        run: uv run --no-sync python scripts/saved_result_transfer_check.py read received/packages.zip received/expected.json | tee transfer-read.log
+      # One aggregated annotation (GitHub keeps at most 10 notices per step) so the result is readable on the check run itself.
+      - name: Transfer summary
+        if: always()
+        run: |
+          uv run --no-sync python - "${{ matrix.writer }}" "${{ matrix.os }}" <<'EOF'
+          import collections, sys
+          lines = open("transfer-read.log", encoding="utf-8").read().splitlines()
+          rows = [l for l in lines if l.startswith(("PASS ", "FAIL "))]
+          overall = next((l for l in lines if l.startswith("OVERALL")), "OVERALL missing")
+          pow_ = collections.Counter(l.split("pow() of reader = writer:")[1].split("|")[0].strip() for l in rows if "pow()" in l)
+          arith = collections.Counter(l.split("|", 2)[2].strip()[:48] or "-" for l in rows if l.count("|") >= 2)
+          msg = (f"{sys.argv[1]} -> {sys.argv[2]}: {overall}; packages {len(rows)}, PASS {sum(r.startswith('PASS') for r in rows)}, "
+                 f"FAIL {sum(r.startswith('FAIL') for r in rows)}; pow() of reader = writer: {dict(pow_)}; arithmetic: {dict(arith)}")
+          print(f"::notice title=Saved-result transfer::{msg}")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transfer-read-${{ matrix.writer }}-to-${{ matrix.os }}
+          path: transfer-read.log

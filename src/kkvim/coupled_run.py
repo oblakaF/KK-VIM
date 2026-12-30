@@ -152,6 +152,11 @@ class StepLog:
     stabilization_ok: bool | None = None  # eps_inf <= TOL_INF and eps_E <= TOL_E at this s (research mode, s >= 2)
     energy_s2_mandatory_unresolved: bool | None = None  # only in the record of s = 2 (D-048.1); None elsewhere
     energy_s2_reason: str | None = None  # only in the record of s = 2: reason of a mandatory UNRESOLVED test
+    # OBSERVATION only (KK-VIM-GUI-USER-WORKFLOW-01): w_s at the centre node (n_x/2, n_y/2) of the field already formed for this
+    # half-step (the same array as w_max); None when n_x or n_y is odd (the centre is not a node; nothing is interpolated) and in a
+    # record without a formed field. Unit: that of the run's field (run_coupled: the physical w of its inputs; the research cell
+    # of research_ssss: w_bar = w D / (q a^4)). It enters no criterion, guard or status.
+    w_centre: float | None = None
 
 
 @dataclass(frozen=True)
@@ -359,6 +364,7 @@ def run_coupled(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: i
         if research_mode and eps_inf is not None:
             stab_ok = bool(eps_inf <= TOL_INF and eps_E <= TOL_E)
         w_max = float(np.max(np.abs(w_now)))
+        w_centre = centre_value(w_now, grid_x.n, grid_y.n)
         X, Y = new_X, new_Y
         previous_field = w_now
 
@@ -366,7 +372,7 @@ def run_coupled(a: float, b: float, D: float, q: float, n_x: int, n_y: int, N: i
             s2_flag = s2.get("energy_s2_mandatory_unresolved") if s == 2 else None
             s2_reason = s2.get("energy_s2_reason") if s == 2 else None
             steps.append(_log(s, direction, eta, rank, cond_A, cond_M, energy, w_max, eps_inf, eps_E, guards, qr_done,
-                              qr_error, P_qr, reason, eta_initial, refined, m_s, stab_ok, s2_flag, s2_reason))
+                              qr_error, P_qr, reason, eta_initial, refined, m_s, stab_ok, s2_flag, s2_reason, w_centre))
 
         if not (energy.P < 0.0):
             log(None, ERROR_DEGENERATE)
@@ -432,11 +438,19 @@ def _guards(rank: RankDiagnostics) -> GuardResult:
                        set_ok=rank.set_sigma_min > base, rank_threshold=rank_threshold, set_threshold=base)
 
 
+def centre_value(w: np.ndarray, n_x: int, n_y: int) -> float | None:
+    """w at the centre node (n_x/2, n_y/2) of a field on all tensor nodes, or None if n_x or n_y is odd (no interpolation)."""
+    if n_x % 2 or n_y % 2:
+        return None
+    return float(w[n_x // 2, n_y // 2])
+
+
 def _log(s, direction, eta, rank, cond_A, cond_M, energy, w_max, eps_inf, eps_E, guards, qr_done, qr_error, P_qr,
          reason, eta_initial=None, refined=False, m_s=None, stabilization_ok=None,
-         energy_s2_mandatory_unresolved=None, energy_s2_reason=None):
+         energy_s2_mandatory_unresolved=None, energy_s2_reason=None, w_centre=None):
     return StepLog(s=s, k=s // 2, direction=direction, eta_N=eta, rank=rank, cond_A_given=cond_A, cond_M_max=cond_M,
                    energy=energy, w_max=w_max, eps_inf=eps_inf, eps_E=eps_E, guards=guards, qr_done=qr_done,
                    qr_field_error=qr_error, P_after_qr=P_qr, stop_reason=reason, eta_initial=eta_initial,
                    refined=refined, m_s=m_s, stabilization_ok=stabilization_ok,
-                   energy_s2_mandatory_unresolved=energy_s2_mandatory_unresolved, energy_s2_reason=energy_s2_reason)
+                   energy_s2_mandatory_unresolved=energy_s2_mandatory_unresolved, energy_s2_reason=energy_s2_reason,
+                   w_centre=w_centre)
