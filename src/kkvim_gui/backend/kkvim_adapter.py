@@ -993,13 +993,30 @@ def r6_refusal(outcome) -> str | None:
     certified continuation (a fresh one or one read back from a saved result: the same request, decisions and certificate) is
     refused whatever its status or the half-step it stopped at; every other route keeps R6 as before. The rule is
     ``kkvim.cli_moments.d075_refusal``, the same as for ``python -m kkvim moments`` and ``--moments``."""
+    recorded = getattr(outcome, "provenance_refusal", None)  # the rule applied to the saved document itself (saved_run)
+    if recorded is not None:
+        return recorded
     request = getattr(outcome, "request", None)
     if bool(getattr(request, "certified", False)):
         return R6_REFUSED_D075
     route = getattr(request, "route", None) in (ROUTE_CCCC_N23, ROUTE_CCCC_N46)
-    return cli_moments.d075_refusal(continuation_route=route, half_steps=getattr(request, "half_steps", None) if route else None,
+    if not route:
+        return cli_moments.d075_refusal(certificate=getattr(outcome, "certificate", None),
+                                        decisions=getattr(outcome, "decisions", None) or ())
+    # Asked (request.half_steps; the results' requested count where recorded) and completed (outcome.s) half-steps are both
+    # required: a run of this route whose counts are missing or inconsistent is refused (fail closed), never defaulted.
+    s_requested = getattr(outcome, "s_requested", None)
+    return cli_moments.d075_refusal(continuation_route=True, half_steps=getattr(request, "half_steps", None),
+                                    also_asked=s_requested if s_requested is not None else getattr(request, "half_steps", None),
+                                    completed_half_steps=getattr(outcome, "s", None), require_half_steps=True,
                                     certificate=getattr(outcome, "certificate", None),
                                     decisions=getattr(outcome, "decisions", None) or ())
+
+
+def d075_refusal_of_document(doc) -> str | None:
+    """The D-077.2 rule applied to a saved CLI ``result.json`` (kkvim.cli_moments.d075_refusal_of_document; the same check as
+    ``python -m kkvim moments``)."""
+    return cli_moments.d075_refusal_of_document(doc)
 
 
 def outcome_moments(outcome: RunOutcome):

@@ -614,6 +614,11 @@ def _load_cli(folder: Path) -> RunOutcome:
     if not isinstance(s, int) or isinstance(s, bool) or s < 0 or field.get("half_step") not in (None, s):
         raise SavedRunError(f"число выполненных полушагов {s!r} не согласовано с полем ({field.get('half_step')!r})")
     _check_history(history, s)
+    provenance = kkvim_adapter.d075_refusal_of_document(doc)  # D-077.2: the same rule as ``python -m kkvim moments`` on this folder
+    if provenance is not None:
+        notes_r6 = (f"R6 (моменты и напряжения) для этой папки не выполняется: {provenance}",)
+    else:
+        notes_r6 = ()
     certificate = _cli_certificate(doc)
     method, unavailable = _cli_method(prefix, route, doc, inp, certificate)
     request = _request(si, plate.n_x, plate.n_y, N, supports, method=method, unavailable=unavailable)
@@ -627,6 +632,7 @@ def _load_cli(folder: Path) -> RunOutcome:
                   "этому запросу не исполняется)",)
     if certificate is not None:
         notes += (certificate["summary"]["text"],)
+    notes += notes_r6
     return RunOutcome(
         origin=ORIGIN_SOLVER, request=request, solver=str(doc.get("schema", "kkvim CLI")), call="kkvim CLI (saved)",
         status=status, reason=doc.get("reason") or "", error=doc.get("error"),
@@ -637,7 +643,7 @@ def _load_cli(folder: Path) -> RunOutcome:
         D=D, x=frozen_copy(x), y=frozen_copy(y), w=frozen_copy(W),
         w_bar=frozen_copy(B), s=int(s), columns=columns, history=history,
         notes=notes, route=route, field_role=role, requested_completed=role != "diagnostic", certificate=certificate,
-        source_integrity=checked, quantities=used)
+        source_integrity=checked, quantities=used, provenance_refusal=provenance)
 
 
 def _cli_certificate(doc: dict) -> dict | None:

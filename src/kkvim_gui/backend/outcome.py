@@ -97,6 +97,9 @@ class RunOutcome:
     # from a saved folder, so that a re-saved result records the values of the platform that computed its field, never a
     # recomputation. None where not recorded (a demo, a run without D).
     quantities: dict | None = None
+    # D-077.2 refusal of R6 found on the saved document itself (kkvim.cli_moments.d075_refusal_of_document, the same check as the
+    # CLI ``moments``); None for a run of this session and for a folder the rule does not refuse. kkvim_adapter.r6_refusal.
+    provenance_refusal: str | None = None
 
     def __post_init__(self):
         if self.field_role is not None and self.field_role not in FIELD_ROLES:

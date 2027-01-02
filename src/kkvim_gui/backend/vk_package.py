@@ -111,6 +111,11 @@ INTEGRITY_TEXT = {INTEGRITY_VERIFIED: "result.json и файлы пакета с
                                       "обнаруживает изменение после сохранения, не является аутентификацией)",
                   INTEGRITY_LEGACY: "пакет схемы /1 без записи целостности (записан до её введения): целостность файлов не проверена"}
 _HEX = frozenset("0123456789abcdef")
+# QA N-2: everything shown, reported or saved comes from the bytes read and validated when the package was opened (Package.snapshot);
+# before a report, a saved copy or a reference run the files on disk are compared with them, and a change refuses the operation.
+PACKAGE_CHANGED = ("файлы пакета изменены на диске после его открытия: {names}. Окно показывает значения, проверенные при открытии; "
+                   "{operation} не выполняется, чтобы не смешать их с другими байтами. Закройте окно и откройте пакет заново "
+                   "(повторная проверка)")
 
 
 def _grid_size(value, name):
@@ -214,6 +219,9 @@ class Package:
     integrity: str = INTEGRITY_LEGACY
     sums: dict | None = None  # {name: SHA-256} of a verified package; every later read of a file is checked against it
     field_errors: dict = field(default_factory=dict)  # {level: reason} of the levels whose field file was refused (QA F-4)
+    # {name: bytes} of result.json, integrity.json (schema /2) and every file of "files", read once when the package was opened; the
+    # integrity check (verified or legacy) and every value shown were made on these bytes, and only these bytes are exported (QA N-2)
+    snapshot: dict = field(default_factory=dict)
 
     @property
     def levels(self):
@@ -232,11 +240,49 @@ class Package:
         return "; ".join(f"поле уровня {index} не прочитано и не показывается: {reason}" for index, reason in sorted(self.field_errors.items()))
 
     def read_text(self, name) -> str:
-        """The text of a file of the package; for a verified package its bytes must still have the recorded SHA-256."""
-        data = (self.folder / name).read_bytes()
-        if self.sums is not None and hashlib.sha256(data).hexdigest() != self.sums.get(name):
-            raise PackageError(f"файл пакета {name} изменён после проверки (SHA-256 не совпадает)")
-        return data.decode("utf-8")
+        """The text of a file of the package as validated when it was opened (the snapshot); the file on disk must still hold
+        those bytes (for a verified package they also have the recorded SHA-256)."""
+        if name not in self.snapshot:
+            raise PackageError(f"{name} не является файлом пакета")
+        if self.changed_on_disk((name,)):
+            raise PackageError(f"файл пакета {name} изменён после проверки (байты на диске не совпадают с проверенными при открытии)")
+        return self.snapshot[name].decode("utf-8")
+
+    def changed_on_disk(self, names=None) -> list:
+        """The files of the package (all, or ``names``) whose bytes on disk are no longer those validated at opening (changed,
+        removed or unreadable), in order; [] if none."""
+        changed = []
+        for name in (self.snapshot if names is None else names):
+            try:
+                same = (self.folder / name).read_bytes() == self.snapshot[name]
+            except OSError:
+                same = False
+            if not same:
+                changed.append(name)
+        return changed
+
+    def require_unchanged(self, operation: str):
+        """PackageError with the user's explanation if any file of the package changed on disk since it was opened."""
+        changed = self.changed_on_disk()
+        if changed:
+            raise PackageError(PACKAGE_CHANGED.format(names=", ".join(changed), operation=operation))
+
+    def write_file(self, name, target: Path):
+        """Write the validated bytes of one file of the package to ``target`` and check the written copy."""
+        data = self.snapshot[name]
+        Path(target).write_bytes(data)
+        if Path(target).read_bytes() != data:
+            raise PackageError(f"копия файла {name} записана с ошибкой ({target})")
+
+    def write_copy(self, target: Path):
+        """A copy of the package in the new folder ``target`` from the validated bytes (QA N-2): refused if the package changed on
+        disk since it was opened; every written file is read back and compared."""
+        self.require_unchanged("сохранение пакета")
+        target = Path(target)
+        target.mkdir(parents=True)
+        for name in self.snapshot:
+            self.write_file(name, target / name)
+        return target
 
     @property
     def accepted(self):
@@ -353,8 +399,15 @@ def load(folder) -> Package:
     missing = [name for name in names if not (folder / name).is_file()]
     if missing:
         raise PackageError(f"в папке нет файлов пакета: {', '.join(missing)}")
-    integrity, sums = _check_integrity(folder, doc, raw, names)
-    pkg = Package(folder, doc, family, integrity=integrity, sums=sums)
+    snapshot = {RESULT: raw}
+    try:
+        snapshot.update((name, (folder / name).read_bytes()) for name in names)
+        if doc["schema"] not in LEGACY_SCHEMAS and (folder / INTEGRITY_MANIFEST).is_file():
+            snapshot[INTEGRITY_MANIFEST] = (folder / INTEGRITY_MANIFEST).read_bytes()
+    except OSError as exc:
+        raise PackageError(f"файл пакета не прочитан: {exc}") from exc
+    integrity, sums = _check_integrity(folder, doc, snapshot, names)
+    pkg = Package(folder, doc, family, integrity=integrity, sums=sums, snapshot=snapshot)
     if doc.get("levels"):
         pkg.load_deflection = _parse_csv(pkg.read_text("load_deflection.csv"))
         pkg.outer = _parse_csv(pkg.read_text("history_outer.csv"))
@@ -364,7 +417,7 @@ def load(folder) -> Package:
     return pkg
 
 
-def _check_integrity(folder: Path, doc: dict, raw: bytes, names: list):
+def _check_integrity(folder: Path, doc: dict, snapshot: dict, names: list):
     """(INTEGRITY_VERIFIED, {name: SHA-256}) for a package of schema /2 whose record matches every byte; (INTEGRITY_LEGACY, None) for
     a genuine legacy package of schema /1; PackageError otherwise (see the module text: no downgrade, the trust boundary)."""
     manifest = folder / INTEGRITY_MANIFEST
@@ -378,11 +431,11 @@ def _check_integrity(folder: Path, doc: dict, raw: bytes, names: list):
     if doc.get("integrity") != expected:
         raise PackageError(f"result.json: запись целостности integrity отсутствует или неверна (ожидалось {expected}); пакет схемы "
                            f"{doc['schema']} без неё не открывается")
+    if INTEGRITY_MANIFEST not in snapshot:
+        raise PackageError(f"нет файла {INTEGRITY_MANIFEST}: пакет схемы {doc['schema']} без записи целостности не открывается")
     try:
-        record = json.loads(manifest.read_bytes().decode("utf-8"))
-    except FileNotFoundError:
-        raise PackageError(f"нет файла {INTEGRITY_MANIFEST}: пакет схемы {doc['schema']} без записи целостности не открывается") from None
-    except (OSError, ValueError) as exc:
+        record = json.loads(snapshot[INTEGRITY_MANIFEST].decode("utf-8"))
+    except ValueError as exc:
         raise PackageError(f"{INTEGRITY_MANIFEST} не прочитан: {exc}") from exc
     if not isinstance(record, dict) or record.get("contract") != INTEGRITY_CONTRACT or record.get("algorithm") != INTEGRITY_ALGORITHM \
             or record.get("package_schema") != doc["schema"]:
@@ -394,8 +447,7 @@ def _check_integrity(folder: Path, doc: dict, raw: bytes, names: list):
         raise PackageError(f"{INTEGRITY_MANIFEST}: список контрольных сумм не совпадает с result.json и файлами пакета")
     if not all(isinstance(v, str) and len(v) == 64 and set(v) <= _HEX for v in sums.values()):
         raise PackageError(f"{INTEGRITY_MANIFEST}: контрольная сумма записана не как SHA-256 (64 шестнадцатеричных символа)")
-    changed = [RESULT] if hashlib.sha256(raw).hexdigest() != sums[RESULT] else []
-    changed += [name for name in names if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sums[name]]
+    changed = [name for name in [RESULT, *names] if hashlib.sha256(snapshot[name]).hexdigest() != sums[name]]
     if changed:
         raise PackageError(f"файлы пакета изменены или повреждены после сохранения (SHA-256 не совпадает): {', '.join(changed)}")
     return INTEGRITY_VERIFIED, dict(sums)

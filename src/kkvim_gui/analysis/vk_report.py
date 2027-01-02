@@ -1,14 +1,14 @@
 """The complete report of an R10 or R12 calculation (D-073, D-074): one folder with report.pdf, figures (PNG), tables and a manifest.
 
 Written from the open ``VKAnalysisWindow``: its figures give the publication specifications, the tables are the files of the saved
-package copied byte for byte, and the PDF holds the model, the complete boundary conditions, the input, the numerical policy with the
+package copied byte for byte from the bytes validated when the package was opened (``Package.snapshot``; QA N-2: a report is refused
+if the files on disk changed since then, so figures, tables, manifest and integrity status refer to one content), and the PDF holds the model, the complete boundary conditions, the input, the numerical policy with the
 status of every number, the levels and attempts, the figures, the references (if computed — only accepted levels), the retained
 limitations and the SHA-256 of every file. No value is computed here. A level that is not accepted is marked DIAGNOSTIC.
 """
 
 import hashlib
 import json
-import shutil
 import time
 from pathlib import Path
 
@@ -41,6 +41,7 @@ def _r(v, fmt=".6g"):
 def build(window, parent: Path, lang="ru") -> dict:
     pkg, fam = window.pkg, window.family
     doc = pkg.doc
+    pkg.require_unchanged("отчёт")  # QA N-2: before anything is written
     folder = export.allocate_folder(parent, f"{fam}_report_{pkg.folder.name}_{time.strftime('%Y%m%d_%H%M%S')}")
     (folder / "figures").mkdir()
     (folder / "tables").mkdir()
@@ -124,17 +125,19 @@ def build(window, parent: Path, lang="ru") -> dict:
     if doc.get("open_questions"):
         report.paragraph("Открытые вопросы: " + ", ".join(doc["open_questions"]) + ".")
     for name in TABLES:
-        if (pkg.folder / name).is_file():
-            shutil.copyfile(pkg.folder / name, folder / "tables" / name)
+        if name in pkg.snapshot:
+            pkg.write_file(name, folder / "tables" / name)
     for lv in pkg.field_levels:
         for name in lv["files"].values():
-            shutil.copyfile(pkg.folder / name, folder / "tables" / name)
+            pkg.write_file(name, folder / "tables" / name)
     report.heading("9. Файлы")
     files = sorted(p for p in folder.rglob("*") if p.is_file() and p.name != "report.pdf")
     report.table(("Файл", "SHA-256"), [(p.relative_to(folder).as_posix(), sha256(p)) for p in files], size=5.5)
     report.close()
     files = sorted(p for p in folder.rglob("*") if p.is_file())
-    manifest = {"kind": f"kkvim-{fam.lower()}-report/1", "package": str(pkg.folder), "package_result_sha256": sha256(pkg.folder / "result.json"),
+    manifest = {"kind": f"kkvim-{fam.lower()}-report/1", "package": str(pkg.folder),
+                "package_result_sha256": hashlib.sha256(pkg.snapshot[vpk.RESULT]).hexdigest(),
+                "package_content": "bytes validated when the package was opened; unchanged on disk when the report was written",
                 "status": doc["status"], "application_status": doc["application_status"], "language": lang,
                 "diagnostic_levels": [lv["level"] for lv in doc["levels"] if not lv["accepted"]],
                 "field_levels_not_read": {str(k): v for k, v in sorted(pkg.field_errors.items())},

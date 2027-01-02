@@ -57,8 +57,11 @@ class MomentsError(Exception):
 # D-077.2 (D-075): the field of the certified continuation never enters R6 (D-070). One provenance rule for the CLI (``moments``,
 # ``--moments``) and the GUI (kkvim_gui.backend.kkvim_adapter.r6_refusal): a run is of the continuation if it records a certificate
 # of the exact sequence, the decisions D-075 / D-077, or is of a route that has the continuation (CCCC N = 2-6) with s >= 3 asked
-# for or computed; for such a route a number of half-steps that is missing or not a whole number does not establish that the run
-# is not of the continuation, and the run is refused as well (fail closed). Every other route keeps R6 as before.
+# for or computed (any of the recorded counts: asked, completed, half-step of the field); for such a route a number of half-steps
+# that is missing, not a whole number or inconsistent with the other records (more completed than asked, a field of another
+# half-step than the completed one, two different asked counts) does not establish that the run is not of the continuation, and the
+# run is refused as well (fail closed: missing evidence is never replaced by a permissive default). Every other route keeps R6 as
+# before.
 D075_DECISIONS = ("D-075", "D-077")
 D075_FROM = 3  # D-075: the half-steps s >= 3 of CCCC N = 2-6 exist only through the certificate of the run
 D075_COMMANDS = ("run-cccc-n23", "run-cccc-n46")
@@ -73,39 +76,58 @@ def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+_MISSING = object()
+
+
 def d075_refusal(*, continuation_route=False, half_steps=None, certificate=None, decisions=(), field_half_step=None,
-                 require_half_steps=False) -> str | None:
+                 completed_half_steps=None, require_half_steps=False, also_asked=_MISSING) -> str | None:
     """The reason why a field never enters R6 under D-077.2, or None (see the rule above). ``continuation_route``: the run is of
-    CCCC N = 2-6; ``half_steps``: the half-steps asked for; ``field_half_step``: the half-step of the stored field;
-    ``require_half_steps``: a missing number of half-steps is refused (a saved document) rather than taken as not asked for."""
+    CCCC N = 2-6; ``half_steps``: the half-steps asked for; ``completed_half_steps``: the half-steps completed;
+    ``field_half_step``: the half-step of the stored field; ``also_asked``: a second record of the asked count (a saved document
+    records it twice); ``require_half_steps``: a missing asked or completed count is refused (a saved or reopened run) rather
+    than taken as not asked for."""
     if certificate is not None or any(d in D075_DECISIONS for d in (decisions or ()) if isinstance(d, str)):
         return R6_REFUSED_D075
     if not continuation_route:
         return None
-    for value in (half_steps, field_half_step):
+    asked = [half_steps] + ([] if also_asked is _MISSING else [also_asked])
+    values = asked + [completed_half_steps, field_half_step]
+    for value in values:
         if value is None:
             continue
         if not _whole(value):
             return R6_REFUSED_D075_UNKNOWN
         if value >= D075_FROM:
             return R6_REFUSED_D075
-    if require_half_steps and half_steps is None:
+    if require_half_steps and (any(value is None for value in asked) or completed_half_steps is None):
+        return R6_REFUSED_D075_UNKNOWN
+    if len({value for value in asked if value is not None}) > 1:
+        return R6_REFUSED_D075_UNKNOWN
+    if completed_half_steps is not None and (half_steps is not None and completed_half_steps > half_steps
+                                             or field_half_step is not None and field_half_step != completed_half_steps):
         return R6_REFUSED_D075_UNKNOWN
     return None
 
 
 def d075_refusal_of_document(doc) -> str | None:
-    """``d075_refusal`` of a saved ``result.json`` (CLI folders; the certificate block, the decisions, the schema, the asked and
-    the stored half-steps). A document that is not a dict is refused by the reader before this."""
+    """``d075_refusal`` of a saved ``result.json`` (CLI folders: the certificate block, the decisions, the schema and every
+    record of the half-steps that run-cccc-n23 / run-cccc-n46 write since schema /1: ``input.half_steps``,
+    ``half_steps_requested``, ``half_steps_completed`` and, with a field, ``field.half_step``; each is required). A document that
+    is not a dict is refused by the reader before this."""
     schema = doc.get("schema") if isinstance(doc.get("schema"), str) else ""
     inputs = doc.get("input") if isinstance(doc.get("input"), dict) else {}
     field = doc.get("field") if isinstance(doc.get("field"), dict) else {}
     certificate = doc.get("sequence_certificate")  # None for K <= 2 (cli_cccc_n23.certificate_document); absent elsewhere
     decisions = doc.get("decisions") if isinstance(doc.get("decisions"), (list, tuple)) else ()
     route = schema.startswith(D075_SCHEMA_PREFIXES)
-    return d075_refusal(continuation_route=route, half_steps=_value(inputs.get("half_steps")) if route else None,
-                        certificate=certificate, decisions=decisions,
-                        field_half_step=field.get("half_step") if route else None, require_half_steps=route)
+    if not route:
+        return d075_refusal(certificate=certificate, decisions=decisions)
+    if field.get("file") and "half_step" not in field:
+        return R6_REFUSED_D075_UNKNOWN
+    return d075_refusal(continuation_route=True, half_steps=_value(inputs.get("half_steps")),
+                        also_asked=_value(doc.get("half_steps_requested")), completed_half_steps=doc.get("half_steps_completed"),
+                        certificate=certificate, decisions=decisions, field_half_step=field.get("half_step"),
+                        require_half_steps=True)
 
 
 def d075_refusal_of_command(command, half_steps) -> str | None:

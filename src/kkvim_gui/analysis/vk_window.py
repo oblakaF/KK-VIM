@@ -13,10 +13,9 @@ Everything is read from the package (``backend.vk_package``); nothing is recompu
 - «Поля»: the colour field of every quantity of the package with sections along x and y;
 - «Значения»: all stored node values of the chosen level.
 Every X–Y graph has the chart tools of P5–P8 (stored values, CSV, publication figure: PNG / SVG); «Отчёт…» writes the PDF report
-(``analysis.vk_report``); «Сохранить пакет…» copies the package unchanged.
+(``analysis.vk_report``); «Сохранить пакет…» copies the package unchanged (the bytes validated at opening; refused if the files changed on disk since).
 """
 
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -481,6 +480,12 @@ class VKAnalysisWindow(QMainWindow):
     def start_reference(self):
         if self.reference_job is not None or not self.pkg.accepted:
             return
+        try:  # QA N-2: the reference process reads the package from disk; it must hold the bytes validated at opening
+            self.pkg.require_unchanged("расчёт эталонов")
+        except vpk.PackageError as exc:
+            self.reference_info.setText(f"Эталон не запущен: {exc}")
+            QMessageBox.warning(self, "Эталон не запущен", str(exc))
+            return
         out = self.workspace / f"reference_{self.family.lower()}_{self.pkg.folder.name}.json"
         try:
             self.workspace.mkdir(parents=True, exist_ok=True)
@@ -504,6 +509,12 @@ class VKAnalysisWindow(QMainWindow):
         self.reference_button.setEnabled(True)
         if record["state"] != "ok":
             self.reference_info.setText(f"Эталон не получен: {record['state']} (код {record.get('exit_code')}). {record.get('stderr', '')[-400:]}")
+            return
+        try:  # QA N-2: a package changed while the reference ran is not compared with the values shown
+            self.pkg.require_unchanged("сравнение с эталонами")
+        except vpk.PackageError as exc:
+            self.reference_info.setText(f"Эталон не принят: {exc}")
+            QMessageBox.warning(self, "Эталон не принят", str(exc))
             return
         self.set_reference(record["data"])
 
@@ -744,7 +755,7 @@ class VKAnalysisWindow(QMainWindow):
 
         try:
             return vk_report.build(self, Path(folder), lang or self.session.figure_language)
-        except OSError as exc:
+        except (OSError, vpk.PackageError) as exc:
             QMessageBox.warning(self, "Отчёт не создан", str(exc))
             return None
 
@@ -758,8 +769,11 @@ class VKAnalysisWindow(QMainWindow):
         if target.exists():
             QMessageBox.warning(self, "Пакет не сохранён", f"{target} уже существует; выберите другую папку")
             return None
-        shutil.copytree(self.pkg.folder, target)
-        return target
+        try:  # QA N-2: the copy is written from the validated bytes, and refused if the files on disk changed since opening
+            return self.pkg.write_copy(target)
+        except (OSError, vpk.PackageError) as exc:
+            QMessageBox.warning(self, "Пакет не сохранён", str(exc))
+            return None
 
     def closeEvent(self, event):
         if self.reference_job is not None:
