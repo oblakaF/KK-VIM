@@ -328,6 +328,12 @@ class VKAnalysisWindow(QMainWindow):
         self.save_button.setToolTip("Копия папки сохранённого расчёта (все файлы без изменений)")
         self.save_button.clicked.connect(self.choose_save_folder)
         lay.addWidget(toolbar(label(vpk.identity(pkg), "secondary"), trailing=(FigureLanguageSwitch(session), self.report_button, self.save_button)))
+        self.field_error_note = None
+        if pkg.field_errors:  # QA F-4: a refused level is named, never shown, selected or exported
+            rest = "Остальные уровни показаны." if pkg.field_levels else "Полей для показа нет."
+            self.field_error_note = label("ОШИБКА ПОЛЯ: " + pkg.field_error_text() + ". " + rest, "fieldError", wrap=True)
+            self.field_error_note.setContentsMargins(24, 4, 24, 4)
+            lay.addWidget(self.field_error_note)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
@@ -680,7 +686,15 @@ class VKAnalysisWindow(QMainWindow):
 
     def update_fields(self):
         index, key = self.current_level(), self.quantity.currentData()
-        view = vpk.LevelView(self.pkg, index)
+        try:
+            view = vpk.LevelView(self.pkg, index)
+        except vpk.PackageError as exc:  # QA F-4: never the field of another level under this label; back to the level shown
+            shown = getattr(self.field.outcome, "level", {}).get("level")
+            self.level_choice.blockSignals(True)
+            self.level_choice.setCurrentIndex(self.level_choice.findData(shown))
+            self.level_choice.blockSignals(False)
+            QMessageBox.warning(self, "Поле уровня не показано", f"Уровень {index} не показан: {exc}. Показан уровень {shown}.")
+            return
         self.field.set_view(view, key)
         self.field.select_node(self.at_x.index(), self.at_y.index())
         self.publisher.info.identity = vpk.identity(self.pkg, index)

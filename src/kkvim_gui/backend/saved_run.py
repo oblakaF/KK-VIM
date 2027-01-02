@@ -380,10 +380,20 @@ def _check_certificate(request, certificate):
     settings = (document or {}).get("settings") if isinstance(document, dict) else None
     if not request.certified or not isinstance(settings, dict) or request.unavailable:
         return
-    s = kkvim_adapter.certificate_settings(request)
-    if (settings.get("bits"), settings.get("time_limit_s"), settings.get("memory_limit_mb")) != (s.bits, s.time_limit_s,
-                                                                                                s.memory_limit_mb):
+    # compared as recorded, without building CertificateSettings: a historical record with a limit that the current check refuses
+    # is a valid record of that run (QA F-5), not a damaged file; it is only read (see _historical_limits)
+    if (settings.get("bits"), settings.get("time_limit_s"), settings.get("memory_limit_mb")) != kkvim_adapter.certificate_values(request):
         raise SavedRunError("параметры сертификата D-075 в записи сертификата не совпадают с параметрами расчёта")
+
+
+def _historical_limits(request) -> tuple:
+    """The note of a reopened certified run whose recorded certificate parameters the current check refuses (QA F-5): the record is
+    shown as saved; a run with these parameters is not started (check_request -> certificate_problems)."""
+    problems = kkvim_adapter.certificate_problems(request)
+    if not problems:
+        return ()
+    return ("Исторические параметры сертификата D-075, недопустимые по текущей проверке: " + "; ".join(problems) + ". Запись этого "
+            "расчёта показана как сохранена (файлы не повреждены); повторный расчёт с этими параметрами не запускается.",)
 
 
 _TYPES = {"tol_inf": (int, float, type(None)), "tol_E": (int, float, type(None)), "s_min": (int, type(None)),
@@ -503,6 +513,7 @@ def _load_package(folder: Path, path: Path) -> RunOutcome:
     checked = {**_checked(integrity, folder), "arithmetic": arithmetic}
     notes = tuple(doc.get("notes", ())) + (f"Открыт сохранённый расчёт: {folder} (значения прочитаны, не пересчитаны); "
                                            f"целостность: {checked['text']}; арифметика: {arithmetic}",)
+    notes += _historical_limits(request)
     if unavailable:
         notes += ("Параметры метода, не записанные в этом пакете: " + ", ".join(unavailable) + " (не подставляются; расчёт по "
                   "этому запросу не исполняется)",)
@@ -610,6 +621,7 @@ def _load_cli(folder: Path) -> RunOutcome:
     checked = {**_checked(INTEGRITY_CLI, folder), "arithmetic": arithmetic}
     notes = (f"Открыта папка CLI: {folder} (значения прочитаны, не пересчитаны); целостность: {checked['text']}; "
              f"арифметика: {arithmetic}",)
+    notes += _historical_limits(request)
     if unavailable:
         notes += ("Параметры метода, не записанные в этой папке: " + ", ".join(unavailable) + " (не подставляются; расчёт по "
                   "этому запросу не исполняется)",)

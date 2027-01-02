@@ -94,6 +94,8 @@ def build(window, parent: Path, lang="ru") -> dict:
     if window.material_figure is not None:
         _figure(report, window.material_figure.tools.spec(lang), "Материал: закон A12 и точки граней выбранного уровня.", folder, "material")
     figures = []
+    if pkg.field_errors:  # QA F-4: the refused levels are named; nothing of them is exported
+        report.paragraph("ОШИБКА ПОЛЯ: " + pkg.field_error_text() + ".")
     if window.field_levels:
         report.heading("6. Поля")
         original = window.quantity.currentIndex()
@@ -135,6 +137,8 @@ def build(window, parent: Path, lang="ru") -> dict:
     manifest = {"kind": f"kkvim-{fam.lower()}-report/1", "package": str(pkg.folder), "package_result_sha256": sha256(pkg.folder / "result.json"),
                 "status": doc["status"], "application_status": doc["application_status"], "language": lang,
                 "diagnostic_levels": [lv["level"] for lv in doc["levels"] if not lv["accepted"]],
+                "field_levels_not_read": {str(k): v for k, v in sorted(pkg.field_errors.items())},
+                "package_integrity": pkg.integrity,
                 "reference_compared_levels": [r["level"] for r in window.reference["levels"]] if window.reference else [],
                 "files": {p.relative_to(folder).as_posix(): sha256(p) for p in files}}
     (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

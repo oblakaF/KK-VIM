@@ -18,7 +18,6 @@ ERROR_NONFINITE at a level; 4 saving failed; 5 internal error; 6 a protective st
 DIVERGING, RESTRICTED_NOT_SPD, LOAD_STEP_TOO_LARGE, ERROR_INADMISSIBLE_START; the loading stopped there); 130 interrupted.
 """
 
-import hashlib
 import json
 import math
 import sys
@@ -27,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from kkvim import cli
+from kkvim import package_integrity
 from kkvim import geometric as gm
 from kkvim.cli_nonlinear import (
     EXIT_INTERRUPTED,
@@ -42,7 +42,7 @@ from kkvim.geometric import results as rs
 from kkvim.geometric.policy import ENGINEERING_VALUES, PROPOSED_VALUES, Policy
 
 COMMAND = "run-vk-n1"
-SCHEMA = "kkvim.cli.r10_vk/1"
+SCHEMA = "kkvim.cli.r10_vk/2"  # /2: with the integrity record kkvim.package-integrity/1 (integrity.json); /1: legacy, without it
 LOAD_DEFLECTION, HISTORY_OUTER, HISTORY_INNER, ATTEMPTS = "load_deflection.csv", "history_outer.csv", "history_inner.csv", "attempts.csv"
 REFERENCES = (
     "P81-S (L-0xx, primary), с. 52–56: уравнения (1), (2); алгоритм II — структура «линеаризация → МВИ линеаризованной задачи» [А]; "
@@ -279,9 +279,11 @@ def result_texts(args, argv, result) -> dict:
         "open_questions": ["Q-R10-H1", "Q-R10-H2", "Q-R10-2", "Q-R10-3", "Q-R10-4", "Q-R89-1", "Q-118"],
         "files": sorted(texts),
     }
-    # SHA-256 of the bytes of every other file (written as UTF-8 without newline translation): the reader refuses a changed file
-    document["file_sha256"] = {name: hashlib.sha256(texts[name].encode("utf-8")).hexdigest() for name in sorted(texts)}
+    # QA F-2: the versioned integrity record (kkvim.package_integrity): SHA-256 of result.json and of every file of "files" in
+    # integrity.json; the reader refuses a package of this schema without the record or with a changed file
+    document["integrity"] = package_integrity.pointer()
     texts[cli.RESULT] = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False, default=_f) + "\n"
+    texts[package_integrity.MANIFEST] = package_integrity.manifest_text(texts, SCHEMA)
     return texts
 
 

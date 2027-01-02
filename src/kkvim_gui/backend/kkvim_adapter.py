@@ -50,6 +50,7 @@ from kkvim import (
     cli_cccc,
     cli_cccc_n23,
     cli_cccc_n46,
+    cli_moments,
     cli_ssss,
     controller,
     coupled_run,
@@ -531,13 +532,20 @@ def with_quantities(outcome: RunOutcome) -> RunOutcome:
     return dataclasses.replace(outcome, quantities=local)
 
 
+def certificate_values(request: RunRequest) -> tuple:
+    """(P, time limit s, memory limit MB) of the request as entered, the production defaults where not entered. Not validated: a
+    reopened historical record is compared with what it recorded (QA F-5); the settings of a run are built only by
+    ``certificate_settings``, whose validation (CertificateSettings) is unchanged, and check_request refuses invalid limits."""
+    d = CERTIFICATE_DEFAULTS
+    return (d.bits if request.cert_bits is None else request.cert_bits,
+            d.time_limit_s if request.cert_time_limit_s is None else float(request.cert_time_limit_s),
+            d.memory_limit_mb if request.cert_memory_limit_mb is None else float(request.cert_memory_limit_mb))
+
+
 def certificate_settings(request: RunRequest):
     """``CertificateSettings`` of the request (D-075.2): the entered P and limits, the production defaults otherwise."""
-    d = CERTIFICATE_DEFAULTS
-    return cccc_n23.CertificateSettings(
-        bits=d.bits if request.cert_bits is None else request.cert_bits,
-        time_limit_s=d.time_limit_s if request.cert_time_limit_s is None else float(request.cert_time_limit_s),
-        memory_limit_mb=d.memory_limit_mb if request.cert_memory_limit_mb is None else float(request.cert_memory_limit_mb))
+    bits, time_limit_s, memory_limit_mb = certificate_values(request)
+    return cccc_n23.CertificateSettings(bits=bits, time_limit_s=time_limit_s, memory_limit_mb=memory_limit_mb)
 
 
 def certificate_problems(request: RunRequest) -> list[str]:
@@ -977,19 +985,21 @@ class MomentsUnavailable(Exception):
     """The moments of an outcome are not computed (the message is the reason, for the user)."""
 
 
-R6_REFUSED_D075 = ("D-077.2: результат сертифицированного продолжения D-075 (CCCC N = 2–6, s ≥ 3) не передаётся в постобработку R6 "
-                   "(D-070): моменты и напряжения этого поля не вычисляются, не показываются и не выгружаются")
+R6_REFUSED_D075 = cli_moments.R6_REFUSED_D075  # one text and one rule for the CLI and the GUI (kkvim.cli_moments.d075_refusal)
 
 
 def r6_refusal(outcome) -> str | None:
     """The reason why the field of ``outcome`` never enters R6, or None. D-077.2 forbids connecting D-075 to R6: a run of the
     certified continuation (a fresh one or one read back from a saved result: the same request, decisions and certificate) is
-    refused whatever its status or the half-step it stopped at; every other route keeps R6 as before."""
+    refused whatever its status or the half-step it stopped at; every other route keeps R6 as before. The rule is
+    ``kkvim.cli_moments.d075_refusal``, the same as for ``python -m kkvim moments`` and ``--moments``."""
     request = getattr(outcome, "request", None)
-    if (bool(getattr(request, "certified", False)) or getattr(outcome, "certificate", None) is not None
-            or any(d in CERTIFIED_DECISIONS for d in (getattr(outcome, "decisions", None) or ()))):
+    if bool(getattr(request, "certified", False)):
         return R6_REFUSED_D075
-    return None
+    route = getattr(request, "route", None) in (ROUTE_CCCC_N23, ROUTE_CCCC_N46)
+    return cli_moments.d075_refusal(continuation_route=route, half_steps=getattr(request, "half_steps", None) if route else None,
+                                    certificate=getattr(outcome, "certificate", None),
+                                    decisions=getattr(outcome, "decisions", None) or ())
 
 
 def outcome_moments(outcome: RunOutcome):

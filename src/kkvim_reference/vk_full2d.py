@@ -239,7 +239,7 @@ def l109_variant(pl: Plate2D, boundary, qs, tau=1e-10, s_max=400, tau_hs=1e-12, 
 def compare(folder) -> dict:
     folder = Path(folder)
     doc = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    if doc.get("schema") != "kkvim.cli.r10_vk/1":
+    if doc.get("schema") not in ("kkvim.cli.r10_vk/1", "kkvim.cli.r10_vk/2"):  # /2 = /1 + the integrity record (QA F-2)
         raise ValueError(f"not an R10 package: {doc.get('schema')!r}")
     inp = doc["input"]
     a, b = inp["a"]["value"], inp["b"]["value"]

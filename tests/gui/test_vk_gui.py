@@ -69,7 +69,8 @@ def test_r10_gui_and_cli_give_identical_data_files(r10):
             "--bc", "SS-M1", "--q-bar", "10.0", "50.0", "--nx", "16", "--ny", "16", "--out", str(out)]
     assert subprocess.run(argv, capture_output=True, check=False).returncode == 0
     a, b = digests(Path(rec["folder"])), digests(out)
-    assert {k: v for k, v in a.items() if k != "result.json"} == {k: v for k, v in b.items() if k != "result.json"}
+    own = ("result.json", "integrity.json")  # the command line of the run, and the SHA-256 of result.json that records it
+    assert {k: v for k, v in a.items() if k not in own} == {k: v for k, v in b.items() if k not in own}
 
 
 def test_r10_analysis_window_reference_report_and_reopen(r10, qapp, tmp_path):

@@ -495,6 +495,13 @@ def main(argv=None) -> int:
     if args.command == "moments":
         from kkvim import cli_moments
         return cli_moments.run_command(args.folder, args.z, args.overwrite, argv, lambda text: _say(sys.stdout, text))
+    if getattr(args, "moments", False):  # D-077.2: --moments with the certified continuation is refused before anything is computed
+        from kkvim import cli_moments
+        refusal = cli_moments.d075_refusal_of_command(args.command, getattr(args, "half_steps", None))
+        if refusal is not None:
+            _say(sys.stderr, f"Расчёт не запущен: --moments недопустим с --half-steps {args.half_steps}. {refusal}. "
+                             "Тот же расчёт без --moments разрешён.")
+            return EXIT_USAGE
     code = _run(args, argv)
     if not getattr(args, "moments", False):
         return code

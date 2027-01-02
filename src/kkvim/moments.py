@@ -226,6 +226,8 @@ def plate_moments(W, a, b, D, nu, bc):
 
 def _check_z(t, z):
     t = _positive("t", t)
+    if np.iscomplexobj(z):  # before float(): it would drop the imaginary part (QA F-6)
+        raise MomentsInputError(f"z is complex-valued: a real coordinate is required, got {z!r}")
     z = float(z)
     if not (math.isfinite(z) and -0.5 * t <= z <= 0.5 * t):
         raise MomentsInputError(f"z must lie in [-t/2, t/2] = [{-0.5 * t!r}, {0.5 * t!r}], got {z!r}")
@@ -278,6 +280,7 @@ def centre_index(shape):
 def sampled_extrema(values, x, y):
     """The largest and the smallest value among the nodes, with their nodes and coordinates (first in i, j order)."""
     values = _real(values, "the values")
+    x, y = _real(x, "the coordinate x"), _real(y, "the coordinate y")  # QA F-6: also the coordinates, before float()
     finite = np.where(np.isfinite(values), values, np.nan)
     out = {}
     for name, k in (("max", int(np.nanargmax(finite))), ("min", int(np.nanargmin(finite)))):
@@ -288,6 +291,8 @@ def sampled_extrema(values, x, y):
 
 def field_summary(values, x, y):
     """Centre value (if the centre is a node) and the sampled extrema of one field."""
+    values = _real(values, "the values")  # QA F-6: before float(values[c]) of the centre
+    x, y = _real(x, "the coordinate x"), _real(y, "the coordinate y")
     c = centre_index(np.shape(values))
     centre = None if c is None else {"value": float(values[c]), "i": c[0], "j": c[1], "x": float(x[c[0]]),
                                      "y": float(y[c[1]])}

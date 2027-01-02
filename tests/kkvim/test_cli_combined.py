@@ -18,7 +18,7 @@ def test_package_contract(tmp_path):
     p = kkvim(*BASE, "--bc", "CC-IMM", "--q-bar", "1", "5", "--out", str(out))
     assert p.returncode == 0, p.stderr
     doc = json.loads((out / "result.json").read_text(encoding="utf-8"))
-    assert doc["schema"] == "kkvim.cli.r12_combined/1" and doc["decision"] == "D-074" and doc["application_status"] == "RESEARCH / NOT_QUALIFIED"
+    assert doc["schema"] == "kkvim.cli.r12_combined/2" and doc["decision"] == "D-074" and doc["application_status"] == "RESEARCH / NOT_QUALIFIED"
     m = doc["model"]
     assert m["boundary"]["label"] == "CC-IMM" and m["boundary"]["membrane"].startswith("u = 0, v = 0") and "CC-M2" in m["boundary"]["not_to_identify_with"]
     assert {k: v["kind"] for k, v in m["descent_conditions"].items() if isinstance(v, dict)}["C5"] == "runtime"
@@ -26,7 +26,7 @@ def test_package_contract(tmp_path):
     assert pol["tau_out"]["status"].startswith("PROPOSED_RESEARCH") and pol["c_round"]["status"].startswith("ENGINEERING_DEFAULT")
     assert [lv["status"] for lv in doc["levels"]] == ["CONVERGED", "CONVERGED"]
     assert any("C2b" in h for h in doc["retained_history"]) and "H-R12-1" in doc["open_questions"]
-    assert sorted(doc["files"]) == sorted(p.name for p in out.iterdir() if p.name != "result.json")
+    assert sorted(doc["files"]) == sorted(p.name for p in out.iterdir() if p.name not in ("result.json", "integrity.json"))
     for name in list(doc["files"]) + ["result.json"]:
         assert not re.search(r"\b(SSSS|CCCC)\b(?!-)", (out / name).read_text(encoding="utf-8")), name
     lv = doc["levels"][1]

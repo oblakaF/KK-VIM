@@ -399,7 +399,10 @@ class GuiApplication:
             QMessageBox.warning(self.main_window, "Расчёт R10 / R12 не открыт", f"Папка не открыта как пакет R10 / R12: {exc}")
             return None
         workspace = self.vk_workspace.get(family or "R10")
-        return self._open(self._folder_key("vk", folder), lambda: VKAnalysisWindow(self.session, package, workspace), content)
+        window = self._open(self._folder_key("vk", folder), lambda: VKAnalysisWindow(self.session, package, workspace), content)
+        if getattr(package, "field_errors", None):  # QA F-4: every field is checked at opening; a refused level is named here and not shown
+            QMessageBox.warning(self.main_window, "Поля R10 / R12 открыты не полностью", package.field_error_text() + ".")
+        return window
 
     def open_series(self, series_id):
         """The «Нагрузка — прогиб» window of a finished load series."""

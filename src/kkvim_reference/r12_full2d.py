@@ -244,7 +244,7 @@ def mppu_2d(pl, q, z0, n_max=500, tol=1e-10):
 def compare(folder) -> dict:
     folder = Path(folder)
     doc = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-    if doc.get("schema") != "kkvim.cli.r12_combined/1":
+    if doc.get("schema") not in ("kkvim.cli.r12_combined/1", "kkvim.cli.r12_combined/2"):  # /2 = /1 + the integrity record (QA F-2)
         raise ValueError(f"not an R12 package: {doc.get('schema')!r}")
     inp = doc["input"]
     a, b, t = inp["a"]["value"], inp["b"]["value"], inp["t"]["value"]

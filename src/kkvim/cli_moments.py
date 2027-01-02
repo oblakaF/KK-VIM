@@ -54,6 +54,66 @@ class MomentsError(Exception):
     """The moments of a folder cannot be produced (the message is for the user)."""
 
 
+# D-077.2 (D-075): the field of the certified continuation never enters R6 (D-070). One provenance rule for the CLI (``moments``,
+# ``--moments``) and the GUI (kkvim_gui.backend.kkvim_adapter.r6_refusal): a run is of the continuation if it records a certificate
+# of the exact sequence, the decisions D-075 / D-077, or is of a route that has the continuation (CCCC N = 2-6) with s >= 3 asked
+# for or computed; for such a route a number of half-steps that is missing or not a whole number does not establish that the run
+# is not of the continuation, and the run is refused as well (fail closed). Every other route keeps R6 as before.
+D075_DECISIONS = ("D-075", "D-077")
+D075_FROM = 3  # D-075: the half-steps s >= 3 of CCCC N = 2-6 exist only through the certificate of the run
+D075_COMMANDS = ("run-cccc-n23", "run-cccc-n46")
+D075_SCHEMA_PREFIXES = ("kkvim.cli.cccc_n23/", "kkvim.cli.cccc_n46/")
+R6_REFUSED_D075 = ("D-077.2: результат сертифицированного продолжения D-075 (CCCC N = 2–6, s ≥ 3) не передаётся в постобработку R6 "
+                   "(D-070): моменты и напряжения этого поля не вычисляются, не показываются и не выгружаются")
+R6_REFUSED_D075_UNKNOWN = ("D-077.2: для маршрута CCCC N = 2–6 число полушагов не записано или записано в недопустимом виде, поэтому не "
+                           "установлено, что это не результат продолжения D-075; постобработка R6 (D-070) не выполняется")
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def d075_refusal(*, continuation_route=False, half_steps=None, certificate=None, decisions=(), field_half_step=None,
+                 require_half_steps=False) -> str | None:
+    """The reason why a field never enters R6 under D-077.2, or None (see the rule above). ``continuation_route``: the run is of
+    CCCC N = 2-6; ``half_steps``: the half-steps asked for; ``field_half_step``: the half-step of the stored field;
+    ``require_half_steps``: a missing number of half-steps is refused (a saved document) rather than taken as not asked for."""
+    if certificate is not None or any(d in D075_DECISIONS for d in (decisions or ()) if isinstance(d, str)):
+        return R6_REFUSED_D075
+    if not continuation_route:
+        return None
+    for value in (half_steps, field_half_step):
+        if value is None:
+            continue
+        if not _whole(value):
+            return R6_REFUSED_D075_UNKNOWN
+        if value >= D075_FROM:
+            return R6_REFUSED_D075
+    if require_half_steps and half_steps is None:
+        return R6_REFUSED_D075_UNKNOWN
+    return None
+
+
+def d075_refusal_of_document(doc) -> str | None:
+    """``d075_refusal`` of a saved ``result.json`` (CLI folders; the certificate block, the decisions, the schema, the asked and
+    the stored half-steps). A document that is not a dict is refused by the reader before this."""
+    schema = doc.get("schema") if isinstance(doc.get("schema"), str) else ""
+    inputs = doc.get("input") if isinstance(doc.get("input"), dict) else {}
+    field = doc.get("field") if isinstance(doc.get("field"), dict) else {}
+    certificate = doc.get("sequence_certificate")  # None for K <= 2 (cli_cccc_n23.certificate_document); absent elsewhere
+    decisions = doc.get("decisions") if isinstance(doc.get("decisions"), (list, tuple)) else ()
+    route = schema.startswith(D075_SCHEMA_PREFIXES)
+    return d075_refusal(continuation_route=route, half_steps=_value(inputs.get("half_steps")) if route else None,
+                        certificate=certificate, decisions=decisions,
+                        field_half_step=field.get("half_step") if route else None, require_half_steps=route)
+
+
+def d075_refusal_of_command(command, half_steps) -> str | None:
+    """``d075_refusal`` of a run command with --moments, before anything is computed."""
+    route = command in D075_COMMANDS
+    return d075_refusal(continuation_route=route, half_steps=half_steps if route else None)
+
+
 def _value(entry):
     return entry["value"] if isinstance(entry, dict) else entry
 
@@ -64,6 +124,11 @@ def read_run(folder: Path) -> dict:
     if not path.is_file():
         raise MomentsError(f"нет файла result.json в папке {folder}")
     doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise MomentsError("result.json не является объектом JSON")
+    refusal = d075_refusal_of_document(doc)  # before the field is read: nothing of R6 is computed or written
+    if refusal is not None:
+        raise MomentsError(refusal)
     model = doc.get("model") or {}
     supports = model.get("supports") or model.get("boundary") or doc.get("boundary_conditions")
     if isinstance(supports, dict):

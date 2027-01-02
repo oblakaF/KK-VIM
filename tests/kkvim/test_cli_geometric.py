@@ -17,13 +17,13 @@ def test_package_and_gn9(tmp_path):
     p = kkvim(*BASE, "--bc", "SS-M1", "--q-bar", "25", "250", "--out", str(out))
     assert p.returncode == 0, p.stderr
     doc = json.loads((out / "result.json").read_text(encoding="utf-8"))
-    assert doc["schema"] == "kkvim.cli.r10_vk/1" and doc["application_status"] == "RESEARCH / NOT_QUALIFIED" and doc["decision"] == "D-073"
+    assert doc["schema"] == "kkvim.cli.r10_vk/2" and doc["application_status"] == "RESEARCH / NOT_QUALIFIED" and doc["decision"] == "D-073"
     bc = doc["model"]["boundary"]
     assert bc["label"] == "SS-M1" and "u_t = c_e = const" in bc["membrane"] and "F_nn = 0" in bc["membrane"]
     assert [lv["status"] for lv in doc["levels"]] == ["CONVERGED", "CONVERGED"]
     pol = doc["numerical_policy"]
     assert pol["tau_out"]["status"].startswith("PROPOSED_RESEARCH") and pol["n_max"]["status"].startswith("ENGINEERING_DEFAULT")
-    assert sorted(doc["files"]) == sorted(p.name for p in out.iterdir() if p.name != "result.json")
+    assert sorted(doc["files"]) == sorted(p.name for p in out.iterdir() if p.name not in ("result.json", "integrity.json"))
     for name in list(doc["files"]) + ["result.json"]:
         assert not re.search(r"\b(SSSS|CCCC)\b(?!-)", (out / name).read_text(encoding="utf-8")), name
     lv = doc["levels"][1]

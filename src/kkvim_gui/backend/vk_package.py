@@ -1,9 +1,24 @@
 """Reading a saved R10 or R12 package (large-deflection family; D-073, D-074). Qt-free; no value is recomputed.
 
-Schemas: ``kkvim.cli.r10_vk/1`` (R10, von Karman mixed w-F) and ``kkvim.cli.r12_combined/1`` (R12, ILY-INC-EXP-VK in displacements).
+Schemas: ``kkvim.cli.r10_vk/2`` (R10, von Karman mixed w-F) and ``kkvim.cli.r12_combined/2`` (R12, ILY-INC-EXP-VK in displacements),
+written with the integrity record ``kkvim.package-integrity/1`` (integrity.json, see below); ``/1`` of both - the legacy packages
+written before it, read as before and marked unverified.
 Both packages have result.json, load_deflection.csv, history_outer.csv, history_inner.csv, attempts.csv and, for every level with a
 field, fields_<l>.csv (accepted) or fields_diagnostic_<l>.csv (not accepted). The quantities of the field files are read from their
 headers: the analysis window shows exactly what the package holds. A level that is not accepted is diagnostic everywhere.
+
+Integrity (post-audit QA F-2) and its trust boundary. A package of schema /2 must carry ``result.json["integrity"]`` and the
+manifest integrity.json with the SHA-256 of the bytes of result.json and of every file of ``result.json["files"]``; a missing,
+null, malformed or incomplete record, or any changed byte, refuses the package (no downgrade to legacy within /2). A package of
+schema /1 with any trace of a record (the key ``integrity`` or ``file_sha256``, or an integrity.json in the folder) is not a genuine
+legacy package and is refused as well. The checksums detect a change of the files after saving; they are not an authentication: a
+consistent rewrite of the whole package (data, result.json and integrity.json), or its rewrite as a schema /1 package without any
+record, is not detected, and a genuine legacy package has no verifiable integrity at all.
+
+Fields (QA F-3, F-4). Every field file of the package is read and validated when the package is loaded, before anything is shown:
+header and units, finite values, integer, unique and complete (i, j), and the coordinates equal to the node coordinates of the
+writer, recomputed here with the same binary64 operations (exact comparison; the files hold their repr, which reads back exactly).
+A level whose field fails is not shown, selected or exported (``Package.field_errors`` gives the reason); the other levels are.
 """
 
 import csv
@@ -16,7 +31,13 @@ from types import SimpleNamespace
 
 import numpy as np
 
-SCHEMAS = {"kkvim.cli.r10_vk/1": "R10", "kkvim.cli.r12_combined/1": "R12"}
+SCHEMAS = {"kkvim.cli.r10_vk/1": "R10", "kkvim.cli.r12_combined/1": "R12", "kkvim.cli.r10_vk/2": "R10", "kkvim.cli.r12_combined/2": "R12"}
+LEGACY_SCHEMAS = ("kkvim.cli.r10_vk/1", "kkvim.cli.r12_combined/1")  # before the integrity record: read, marked unverified
+# the contract of kkvim.package_integrity (the GUI does not import kkvim; tests/test_post_audit_hardening.py compares the values)
+INTEGRITY_CONTRACT = "kkvim.package-integrity/1"
+INTEGRITY_MANIFEST = "integrity.json"
+INTEGRITY_ALGORITHM = "sha256"
+RESULT = "result.json"
 MARK = {"R10": "RESEARCH / NOT_QUALIFIED (R10, D-073)", "R12": "RESEARCH / NOT_QUALIFIED (R12, D-074)"}
 FIGURE_MARK = {"R10": "R10 · RESEARCH / NOT_QUALIFIED", "R12": "R12 · RESEARCH / NOT_QUALIFIED"}
 DIAGNOSTIC_MARK = {"ru": "ДИАГНОСТИКА: уровень не принят", "en": "DIAGNOSTIC: level not accepted"}
@@ -82,12 +103,14 @@ FIELD_UNITS = {
 FIELD_REQUIRED = {"R10": ("w", "F"), "R12": ("w", "u", "v")}  # the unknowns of the model: a field file without one is refused
 NODE_COLUMNS = ("i", "j", "x [m]", "y [m]")
 
-# integrity of the files of a package (``Package.integrity``); a package without checksums is still read, as before, and marked as
+# integrity of the files of a package (``Package.integrity``); a legacy package (schema /1) is still read, as before, and marked as
 # such: its trust is not raised to the level of a verified one
 INTEGRITY_VERIFIED = "SHA256_VERIFIED"
 INTEGRITY_LEGACY = "LEGACY_NO_CHECKSUMS"
-INTEGRITY_TEXT = {INTEGRITY_VERIFIED: "файлы пакета проверены по SHA-256 из result.json",
-                  INTEGRITY_LEGACY: "пакет без контрольных сумм (записан до их введения): целостность файлов не проверена"}
+INTEGRITY_TEXT = {INTEGRITY_VERIFIED: "result.json и файлы пакета совпадают с SHA-256 из integrity.json (kkvim.package-integrity/1; "
+                                      "обнаруживает изменение после сохранения, не является аутентификацией)",
+                  INTEGRITY_LEGACY: "пакет схемы /1 без записи целостности (записан до её введения): целостность файлов не проверена"}
+_HEX = frozenset("0123456789abcdef")
 
 
 def _grid_size(value, name):
@@ -118,10 +141,25 @@ def _field_header(header, family, file):
     return out
 
 
-def _axis(values, length, name, file):
-    """The coordinates of one axis (one per index); first 0, strictly increasing, last = the length of the plate."""
-    if values[0] != 0.0 or not np.all(np.diff(values) > 0) or not math.isclose(values[-1], length, rel_tol=1e-12, abs_tol=0.0):
-        raise PackageError(f"{file}: координаты {name} не образуют сетку от 0 до {length!r} м по возрастанию индекса")
+def node_coordinates(family, a, b, nx, ny):
+    """(x, y) in m of the nodes i = 0..n_x, j = 0..n_y as the writers compute them, with the same binary64 operations in the same
+    order (QA F-3): R10 - kkvim.cli_geometric._level_texts: x = a * (arange(n_x + 1) * (1.0 / n_x)), y = a * (arange(n_y + 1) *
+    ((b / a) / n_y)) (geometric.operators.axis(n, length).nodes(), Plate(n_x, n_y, b / a)); R12 - kkvim.cli_combined: x = (a *
+    arange(n_x + 1)) * (1.0 / n_x), y = (a * arange(n_y + 1)) * ((b / a) / n_y) (combined.discrete.Discrete: h_x = 1 / n_x, h_y =
+    lam / n_y, lam = b / a). Every operation is one correctly rounded IEEE 754 operation, so the values do not depend on the platform."""
+    a, b = float(a), float(b)
+    lam = b / a
+    if family == "R10":
+        return a * (np.arange(nx + 1) * (1.0 / nx)), a * (np.arange(ny + 1) * (lam / ny))
+    return (a * np.arange(nx + 1)) * (1.0 / nx), (a * np.arange(ny + 1)) * (lam / ny)
+
+
+def _axis(values, expected, name, file):
+    """The coordinates of one axis (one per index): exactly the node coordinates of the writer (no tolerance: see node_coordinates)."""
+    if values.shape != expected.shape or not np.array_equal(values, expected):
+        k = int(np.flatnonzero(values != expected)[0]) if values.shape == expected.shape else 0
+        raise PackageError(f"{file}: координаты {name} не совпадают с узлами сетки пакета (индекс {k}: {float(values[k])!r} м, узел "
+                           f"{float(expected[k])!r} м)")
     return values
 
 
@@ -138,7 +176,11 @@ def _number(text):
 
 def read_csv(path: Path):
     with open(path, encoding="utf-8") as f:
-        lines = [line for line in f if not line.startswith("#")]
+        return _parse_csv(f.read())
+
+
+def _parse_csv(text: str):
+    lines = [line for line in text.splitlines(keepends=True) if not line.startswith("#")]
     reader = csv.reader(lines)
     header = next(reader)
     return header, [[_number(v) for v in row] for row in reader]
@@ -170,6 +212,8 @@ class Package:
     attempts: tuple = ()
     _fields: dict = field(default_factory=dict)
     integrity: str = INTEGRITY_LEGACY
+    sums: dict | None = None  # {name: SHA-256} of a verified package; every later read of a file is checked against it
+    field_errors: dict = field(default_factory=dict)  # {level: reason} of the levels whose field file was refused (QA F-4)
 
     @property
     def levels(self):
@@ -180,7 +224,19 @@ class Package:
 
     @property
     def field_levels(self):
-        return [lv for lv in self.levels if lv.get("files")]
+        """The levels with a field that passed the checks: the only ones shown, selected or exported (QA F-4)."""
+        return [lv for lv in self.levels if lv.get("files") and lv["level"] not in self.field_errors]
+
+    def field_error_text(self) -> str:
+        """The user's text of the levels whose field is not shown, or ""."""
+        return "; ".join(f"поле уровня {index} не прочитано и не показывается: {reason}" for index, reason in sorted(self.field_errors.items()))
+
+    def read_text(self, name) -> str:
+        """The text of a file of the package; for a verified package its bytes must still have the recorded SHA-256."""
+        data = (self.folder / name).read_bytes()
+        if self.sums is not None and hashlib.sha256(data).hexdigest() != self.sums.get(name):
+            raise PackageError(f"файл пакета {name} изменён после проверки (SHA-256 не совпадает)")
+        return data.decode("utf-8")
 
     @property
     def accepted(self):
@@ -200,6 +256,8 @@ class Package:
 
     def fields(self, index) -> dict:
         """{name: (n_x + 1, n_y + 1) array (stored SI values)} of the level, plus x, y."""
+        if index in self.field_errors:
+            raise PackageError(f"уровень {index}: {self.field_errors[index]}")
         if index not in self._fields:
             lv = self.level(index)
             if not lv.get("files"):
@@ -207,11 +265,21 @@ class Package:
             self._fields[index] = self._read_field(lv["files"]["fields"])
         return self._fields[index]
 
+    def check_fields(self):
+        """Read and validate the field of every level now (QA F-4): a refused field is recorded in ``field_errors`` and its level
+        is never shown; nothing of it is kept."""
+        for lv in self.levels:
+            if lv.get("files") and lv["level"] not in self._fields:
+                try:
+                    self.fields(lv["level"])
+                except (PackageError, OSError, UnicodeDecodeError, KeyError, TypeError, ValueError, csv.Error) as exc:
+                    self.field_errors[lv["level"]] = f"{exc}"
+
     def _read_field(self, file) -> dict:
         """The field file assembled by its (i, j) and validated before any display (post-audit hardening): header and units of
         the model, every value a finite number, (i, j) integer, in range, unique and complete, coordinates of the grid of the
         package. A file that fails is refused with the reason; nothing is reordered silently or shown in part."""
-        header, rows = read_csv(self.folder / file)
+        header, rows = _parse_csv(self.read_text(file))
         nx, ny = _grid_size(self.value("n_x"), "n_x"), _grid_size(self.value("n_y"), "n_y")
         columns = _field_header(header, self.family, file)
         expected = (nx + 1) * (ny + 1)
@@ -248,8 +316,9 @@ class Package:
         out = {"i": grid(0), "j": grid(1)}
         for name, k in columns:
             out[name] = grid(k)
-        out["x"] = _axis(X[:, 0].copy(), self.value("a"), "x", file)
-        out["y"] = _axis(Y[0, :].copy(), self.value("b"), "y", file)
+        gx, gy = node_coordinates(self.family, self.value("a"), self.value("b"), nx, ny)
+        out["x"] = _axis(X[:, 0].copy(), gx, "x", file)
+        out["y"] = _axis(Y[0, :].copy(), gy, "y", file)
         return out
 
     def quantities(self):
@@ -268,37 +337,68 @@ class Package:
 def load(folder) -> Package:
     folder = Path(folder)
     try:
-        doc = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        raw = (folder / RESULT).read_bytes()
+        doc = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise PackageError(f"result.json не прочитан: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise PackageError("result.json не является объектом JSON")
     family = SCHEMAS.get(doc.get("schema"))
     if family is None:
         raise PackageError(f"это не пакет R10 / R12 (схема {doc.get('schema')!r})")
-    missing = [name for name in doc.get("files", []) if not (folder / name).is_file()]
+    names = doc.get("files", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and n and Path(n).name == n for n in names) \
+            or len(set(names)) != len(names) or RESULT in names or INTEGRITY_MANIFEST in names:
+        raise PackageError("result.json: список файлов пакета files записан в недопустимом виде")
+    missing = [name for name in names if not (folder / name).is_file()]
     if missing:
         raise PackageError(f"в папке нет файлов пакета: {', '.join(missing)}")
-    pkg = Package(folder, doc, family, integrity=_check_files(folder, doc))
+    integrity, sums = _check_integrity(folder, doc, raw, names)
+    pkg = Package(folder, doc, family, integrity=integrity, sums=sums)
     if doc.get("levels"):
-        pkg.load_deflection = read_csv(folder / "load_deflection.csv")
-        pkg.outer = read_csv(folder / "history_outer.csv")
-        pkg.inner = read_csv(folder / "history_inner.csv")
-        pkg.attempts = read_csv(folder / "attempts.csv")
+        pkg.load_deflection = _parse_csv(pkg.read_text("load_deflection.csv"))
+        pkg.outer = _parse_csv(pkg.read_text("history_outer.csv"))
+        pkg.inner = _parse_csv(pkg.read_text("history_inner.csv"))
+        pkg.attempts = _parse_csv(pkg.read_text("attempts.csv"))
+        pkg.check_fields()
     return pkg
 
 
-def _check_files(folder: Path, doc: dict) -> str:
-    """INTEGRITY_VERIFIED if every file of the package has the SHA-256 written in result.json (PackageError otherwise);
-    INTEGRITY_LEGACY for a package written before the checksums (read as before, its trust is not raised)."""
-    sums = doc.get("file_sha256")
-    if sums is None:
-        return INTEGRITY_LEGACY
-    names = doc.get("files", [])
-    if not isinstance(sums, dict) or sorted(sums) != sorted(names):
-        raise PackageError("result.json: контрольные суммы file_sha256 не соответствуют списку файлов пакета")
-    changed = [name for name in names if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sums[name]]
+def _check_integrity(folder: Path, doc: dict, raw: bytes, names: list):
+    """(INTEGRITY_VERIFIED, {name: SHA-256}) for a package of schema /2 whose record matches every byte; (INTEGRITY_LEGACY, None) for
+    a genuine legacy package of schema /1; PackageError otherwise (see the module text: no downgrade, the trust boundary)."""
+    manifest = folder / INTEGRITY_MANIFEST
+    if doc["schema"] in LEGACY_SCHEMAS:
+        traces = [k for k in ("integrity", "file_sha256") if k in doc] + ([INTEGRITY_MANIFEST] if manifest.exists() else [])
+        if traces:
+            raise PackageError(f"пакет схемы {doc['schema']} содержит признаки записи целостности ({', '.join(traces)}): это не "
+                               "подлинный пакет без записи целостности, понижение проверки не допускается")
+        return INTEGRITY_LEGACY, None
+    expected = {"contract": INTEGRITY_CONTRACT, "manifest": INTEGRITY_MANIFEST, "algorithm": INTEGRITY_ALGORITHM}
+    if doc.get("integrity") != expected:
+        raise PackageError(f"result.json: запись целостности integrity отсутствует или неверна (ожидалось {expected}); пакет схемы "
+                           f"{doc['schema']} без неё не открывается")
+    try:
+        record = json.loads(manifest.read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        raise PackageError(f"нет файла {INTEGRITY_MANIFEST}: пакет схемы {doc['schema']} без записи целостности не открывается") from None
+    except (OSError, ValueError) as exc:
+        raise PackageError(f"{INTEGRITY_MANIFEST} не прочитан: {exc}") from exc
+    if not isinstance(record, dict) or record.get("contract") != INTEGRITY_CONTRACT or record.get("algorithm") != INTEGRITY_ALGORITHM \
+            or record.get("package_schema") != doc["schema"]:
+        raise PackageError(f"{INTEGRITY_MANIFEST}: контракт, алгоритм или схема пакета не совпадают с {INTEGRITY_CONTRACT}, "
+                           f"{INTEGRITY_ALGORITHM}, {doc['schema']}")
+    sums = record.get("files")
+    want = sorted([RESULT, *names])
+    if not isinstance(sums, dict) or sorted(sums) != want:
+        raise PackageError(f"{INTEGRITY_MANIFEST}: список контрольных сумм не совпадает с result.json и файлами пакета")
+    if not all(isinstance(v, str) and len(v) == 64 and set(v) <= _HEX for v in sums.values()):
+        raise PackageError(f"{INTEGRITY_MANIFEST}: контрольная сумма записана не как SHA-256 (64 шестнадцатеричных символа)")
+    changed = [RESULT] if hashlib.sha256(raw).hexdigest() != sums[RESULT] else []
+    changed += [name for name in names if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sums[name]]
     if changed:
         raise PackageError(f"файлы пакета изменены или повреждены после сохранения (SHA-256 не совпадает): {', '.join(changed)}")
-    return INTEGRITY_VERIFIED
+    return INTEGRITY_VERIFIED, dict(sums)
 
 
 def display_values(pkg: Package, index, key):
